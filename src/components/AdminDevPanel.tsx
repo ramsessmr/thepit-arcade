@@ -7,7 +7,6 @@ import {
   RefreshCw,
   Search,
   ShieldAlert,
-  Sparkles,
 } from 'lucide-react';
 import {
   adminUpdateCloudPlayer,
@@ -20,36 +19,36 @@ import { sound } from '../core/sound';
 
 interface AdminDevPanelProps {
   profile: PlayerProfile;
-  localAccounts: PlayerProfile[];
-  onLocalAdminPatch: (
-    accountId: string,
-    patch: {
-      isBanned?: boolean;
-      banReason?: string;
-      supporterUnlocked?: boolean;
-      role?: 'player' | 'dev';
-      elo?: number;
-      addXp?: number;
-      grantTitleId?: string;
-    }
-  ) => void;
+  onSelfCloudUpdated: (row: CloudProfileRow) => void;
 }
+
+const BAN_DURATIONS = [
+  { id: '15m', label: '15 min', ms: 15 * 60 * 1000 },
+  { id: '1h', label: '1 hour', ms: 60 * 60 * 1000 },
+  { id: '24h', label: '24 hours', ms: 24 * 60 * 60 * 1000 },
+  { id: '7d', label: '7 days', ms: 7 * 24 * 60 * 60 * 1000 },
+  { id: '30d', label: '30 days', ms: 30 * 24 * 60 * 60 * 1000 },
+  { id: 'perm', label: 'Permanent', ms: null },
+] as const;
 
 export const AdminDevPanel: React.FC<AdminDevPanelProps> = ({
   profile,
-  localAccounts,
-  onLocalAdminPatch,
+  onSelfCloudUpdated,
 }) => {
   const [query, setQuery] = useState('');
   const [cloudPlayers, setCloudPlayers] = useState<CloudProfileRow[]>([]);
   const [loading, setLoading] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
-  const [banReasonDraft, setBanReasonDraft] = useState('Violation of fair play rules');
 
-  const isCloudSignedIn = isCloudEnabled && profile.authProvider === 'email';
+  const [banReasonDraft, setBanReasonDraft] = useState('Violation of fair play rules');
+  const [banDurationId, setBanDurationId] = useState<string>('24h');
+
+  // Per-row manual ELO & Level drafts
+  const [eloDrafts, setEloDrafts] = useState<Record<string, string>>({});
+  const [levelDrafts, setLevelDrafts] = useState<Record<string, string>>({});
 
   const loadPlayers = async (q = query) => {
-    if (!isCloudSignedIn) return;
+    if (!isCloudEnabled) return;
     setLoading(true);
     const rows = await searchCloudPlayers(q);
     setCloudPlayers(rows);
@@ -57,10 +56,8 @@ export const AdminDevPanel: React.FC<AdminDevPanelProps> = ({
   };
 
   useEffect(() => {
-    if (isCloudSignedIn) {
-      void loadPlayers('');
-    }
-  }, [isCloudSignedIn]);
+    void loadPlayers('');
+  }, []);
 
   const handleCloudAction = async (
     target: CloudProfileRow,
@@ -78,23 +75,23 @@ export const AdminDevPanel: React.FC<AdminDevPanelProps> = ({
     sound.move();
     setStatusMsg(`${successLabel} (${target.display_name}${target.tag})`);
     if (res.row) {
-      setCloudPlayers((prev) => prev.map((r) => (r.id === target.id ? res.row! : r)));
+      const updated = res.row;
+      setCloudPlayers((prev) => prev.map((r) => (r.id === target.id ? updated : r)));
+      if (updated.id === profile.accountId) {
+        onSelfCloudUpdated(updated);
+      }
     }
   };
 
-  // Fallback list for local accounts if not signed into Supabase Cloud
-  const filteredLocal = localAccounts.filter((a) => {
-    const q = query.trim().toLowerCase();
-    if (!q) return true;
-    return (
-      a.customization.displayName.toLowerCase().includes(q) ||
-      a.tag.toLowerCase().includes(q) ||
-      (a.email || '').toLowerCase().includes(q)
-    );
-  });
+  const computeBannedUntil = (): string | null => {
+    const dur = BAN_DURATIONS.find((d) => d.id === banDurationId);
+    if (!dur || dur.ms === null) return null;
+    return new Date(Date.now() + dur.ms).toISOString();
+  };
 
   return (
     <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
+      {/* Header & Search */}
       <div
         className="editorial-card"
         style={{
@@ -114,9 +111,7 @@ export const AdminDevPanel: React.FC<AdminDevPanelProps> = ({
             </h2>
           </div>
           <p style={{ margin: '4px 0 0', fontSize: '0.86rem', color: 'var(--ink-2)' }}>
-            {isCloudSignedIn
-              ? 'Connected to Supabase Cloud — search any player by name, #TAG, or email to grant items, adjust ELO, or ban.'
-              : 'Sign in with your Email & Password account in Settings to manage live Supabase Cloud players (currently showing local accounts).'}
+            Search any player in Supabase by name, #TAG, or email to set ELO/Level, grant Supporter Pack, or issue timed bans.
           </p>
         </div>
 
@@ -139,254 +134,245 @@ export const AdminDevPanel: React.FC<AdminDevPanelProps> = ({
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               onKeyDown={(e) => {
-                if (e.key === 'Enter' && isCloudSignedIn) void loadPlayers(query);
+                if (e.key === 'Enter') void loadPlayers(query);
               }}
               style={{ padding: '8px 11px 8px 32px', fontSize: '0.84rem' }}
             />
           </div>
-          {isCloudSignedIn && (
-            <button
-              type="button"
-              className="btn btn-primary btn-sm"
-              onClick={() => void loadPlayers(query)}
-              disabled={loading}
-            >
-              <RefreshCw size={14} /> {loading ? 'Searching...' : 'Search DB'}
-            </button>
-          )}
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={() => void loadPlayers(query)}
+            disabled={loading}
+          >
+            <RefreshCw size={14} /> {loading ? 'Searching...' : 'Search DB'}
+          </button>
         </div>
       </div>
 
-      {/* Ban Reason Input */}
+      {/* Ban Controls (Duration + Reason) */}
       <div
         className="editorial-card"
         style={{
-          padding: '14px 20px',
+          padding: '16px 20px',
           display: 'flex',
-          alignItems: 'center',
+          flexDirection: 'column',
           gap: 12,
-          flexWrap: 'wrap',
         }}
       >
-        <span style={{ fontSize: '0.82rem', color: 'var(--ink-3)', fontWeight: 600 }}>
-          Default Ban Reason:
-        </span>
-        <input
-          type="text"
-          className="text-input"
-          value={banReasonDraft}
-          onChange={(e) => setBanReasonDraft(e.target.value)}
-          style={{ maxWidth: 340, padding: '6px 10px', fontSize: '0.84rem' }}
-        />
-        {statusMsg && (
-          <span
-            style={{
-              marginLeft: 'auto',
-              fontSize: '0.82rem',
-              fontWeight: 600,
-              color: statusMsg.startsWith('Error') ? 'var(--danger)' : 'var(--accent)',
-            }}
-          >
-            {statusMsg}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.82rem', color: 'var(--ink-3)', fontWeight: 600 }}>
+            Ban Duration:
           </span>
-        )}
+          <div className="filter-pills">
+            {BAN_DURATIONS.map((d) => (
+              <button
+                key={d.id}
+                type="button"
+                className={`filter-pill ${banDurationId === d.id ? 'active' : ''}`}
+                onClick={() => setBanDurationId(d.id)}
+              >
+                {d.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
+          <span style={{ fontSize: '0.82rem', color: 'var(--ink-3)', fontWeight: 600 }}>
+            Ban Reason:
+          </span>
+          <input
+            type="text"
+            className="text-input"
+            value={banReasonDraft}
+            onChange={(e) => setBanReasonDraft(e.target.value)}
+            style={{ maxWidth: 380, padding: '6px 10px', fontSize: '0.84rem' }}
+          />
+          {statusMsg && (
+            <span
+              style={{
+                marginLeft: 'auto',
+                fontSize: '0.82rem',
+                fontWeight: 600,
+                color: statusMsg.startsWith('Error') ? 'var(--danger)' : 'var(--accent)',
+              }}
+            >
+              {statusMsg}
+            </span>
+          )}
+        </div>
       </div>
 
-      {/* Cloud Players List */}
-      {isCloudSignedIn ? (
-        <div className="editorial-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ fontSize: '0.82rem', color: 'var(--ink-3)', fontWeight: 600 }}>
-            Supabase Cloud Players ({cloudPlayers.length})
+      {/* Players List */}
+      <div className="editorial-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+        <div style={{ fontSize: '0.82rem', color: 'var(--ink-3)', fontWeight: 600 }}>
+          Supabase Cloud Players ({cloudPlayers.length})
+        </div>
+
+        {cloudPlayers.length === 0 ? (
+          <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-3)', fontSize: '0.88rem' }}>
+            No players found matching &quot;{query}&quot;.
           </div>
-          {cloudPlayers.length === 0 ? (
-            <div style={{ padding: 24, textAlign: 'center', color: 'var(--ink-3)', fontSize: '0.88rem' }}>
-              No players found matching &quot;{query}&quot;.
-            </div>
-          ) : (
-            cloudPlayers.map((row) => {
-              const tier = getRankTier(row.elo);
-              return (
-                <div
-                  key={row.id}
-                  style={{
-                    padding: '14px 16px',
-                    borderRadius: 12,
-                    background: row.is_banned ? 'rgba(248, 113, 113, 0.08)' : 'var(--surface-subtle)',
-                    border: row.is_banned
-                      ? '1px solid rgba(248, 113, 113, 0.35)'
-                      : '1px solid var(--border)',
-                    display: 'flex',
-                    flexDirection: 'column',
-                    gap: 10,
-                  }}
-                >
-                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      <strong>{row.display_name}</strong>
-                      <span className="mono" style={{ color: 'var(--accent)', fontSize: '0.82rem' }}>
-                        {row.tag}
+        ) : (
+          cloudPlayers.map((row) => {
+            const tier = getRankTier(row.elo);
+            const eloVal = eloDrafts[row.id] ?? String(row.elo);
+            const lvlVal = levelDrafts[row.id] ?? String(row.level);
+            const isActivelyBanned =
+              row.is_banned && (!row.banned_until || new Date(row.banned_until).getTime() > Date.now());
+
+            return (
+              <div
+                key={row.id}
+                style={{
+                  padding: '16px 18px',
+                  borderRadius: 12,
+                  background: isActivelyBanned ? 'rgba(248, 113, 113, 0.08)' : 'var(--surface-subtle)',
+                  border: isActivelyBanned
+                    ? '1px solid rgba(248, 113, 113, 0.35)'
+                    : '1px solid var(--border)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 12,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                    <strong>{row.display_name}</strong>
+                    <span className="mono" style={{ color: 'var(--accent)', fontSize: '0.82rem' }}>
+                      {row.tag}
+                    </span>
+                    <span style={{ fontSize: '0.78rem', color: 'var(--ink-3)' }}>{row.email}</span>
+                    {row.role === 'dev' && (
+                      <span className="tier-chip" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>
+                        [DEV]
                       </span>
-                      <span style={{ fontSize: '0.78rem', color: 'var(--ink-3)' }}>{row.email}</span>
-                      {row.role === 'dev' && (
-                        <span className="tier-chip" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>
-                          [DEV]
-                        </span>
-                      )}
-                      {row.supporter_unlocked && (
-                        <span className="tier-chip" style={{ background: 'rgba(197, 160, 89, 0.16)', color: '#D4AF6A' }}>
-                          Supporter
-                        </span>
-                      )}
-                      {row.is_banned && (
-                        <span className="tier-chip" style={{ background: 'var(--danger-bg)', color: 'var(--danger)' }}>
-                          BANNED
-                        </span>
-                      )}
-                    </div>
-                    <div className="mono" style={{ fontSize: '0.84rem' }}>
-                      <span style={{ color: tier.color, fontWeight: 700 }}>{tier.name}</span> {row.elo} ELO · Lv.{row.level}
-                    </div>
+                    )}
+                    {row.supporter_unlocked && (
+                      <span className="tier-chip" style={{ background: 'rgba(197, 160, 89, 0.16)', color: '#D4AF6A' }}>
+                        Supporter
+                      </span>
+                    )}
+                    {isActivelyBanned && (
+                      <span className="tier-chip" style={{ background: 'var(--danger-bg)', color: 'var(--danger)' }}>
+                        BANNED {row.banned_until ? `until ${new Date(row.banned_until).toLocaleString()}` : '(Permanent)'}
+                      </span>
+                    )}
+                  </div>
+                  <div className="mono" style={{ fontSize: '0.84rem' }}>
+                    <span style={{ color: tier.color, fontWeight: 700 }}>{tier.name}</span> {row.elo} ELO · Lv.{row.level} ({row.xp} XP)
+                  </div>
+                </div>
+
+                {/* Manual ELO & Level Controls */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 10, alignItems: 'center' }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--ink-3)' }}>ELO</span>
+                    <input
+                      type="number"
+                      min={0}
+                      max={9999}
+                      className="text-input mono"
+                      value={eloVal}
+                      onChange={(e) => setEloDrafts((p) => ({ ...p, [row.id]: e.target.value }))}
+                      style={{ width: 84, padding: '5px 8px', fontSize: '0.82rem' }}
+                    />
+                    <button
+                      type="button"
+                      className="btn btn-secondary btn-sm"
+                      onClick={() => {
+                        const num = Math.max(0, parseInt(eloVal, 10) || 0);
+                        void handleCloudAction(row, { elo: num }, `Set ELO to ${num}`);
+                      }}
+                    >
+                      Set ELO
+                    </button>
                   </div>
 
-                  {/* Admin Action Buttons */}
-                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                    <span style={{ fontSize: '0.76rem', color: 'var(--ink-3)' }}>Level</span>
+                    <input
+                      type="number"
+                      min={1}
+                      max={999}
+                      className="text-input mono"
+                      value={lvlVal}
+                      onChange={(e) => setLevelDrafts((p) => ({ ...p, [row.id]: e.target.value }))}
+                      style={{ width: 70, padding: '5px 8px', fontSize: '0.82rem' }}
+                    />
                     <button
                       type="button"
                       className="btn btn-secondary btn-sm"
-                      onClick={() =>
-                        void handleCloudAction(
-                          row,
-                          { supporterUnlocked: !row.supporter_unlocked },
-                          row.supporter_unlocked ? 'Revoked Supporter Pack' : 'Granted Supporter Pack'
-                        )
-                      }
+                      onClick={() => {
+                        const lvl = Math.max(1, parseInt(lvlVal, 10) || 1);
+                        void handleCloudAction(row, { level: lvl, xp: 0 }, `Set Level to ${lvl}`);
+                      }}
                     >
-                      <Gift size={13} /> {row.supporter_unlocked ? 'Revoke Supporter' : 'Grant Supporter Pack'}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() =>
-                        void handleCloudAction(
-                          row,
-                          {
-                            role: row.role === 'dev' ? 'player' : 'dev',
-                            grantTitleId: row.role === 'dev' ? 'challenger' : 'dev',
-                          },
-                          row.role === 'dev' ? 'Removed DEV role' : 'Granted DEV role & title'
-                        )
-                      }
-                    >
-                      <Crown size={13} /> {row.role === 'dev' ? 'Remove DEV' : 'Make DEV'}
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() =>
-                        void handleCloudAction(row, { elo: row.elo + 100 }, 'Added +100 ELO')
-                      }
-                    >
-                      +100 ELO
-                    </button>
-
-                    <button
-                      type="button"
-                      className="btn btn-secondary btn-sm"
-                      onClick={() =>
-                        void handleCloudAction(row, { addXp: 250 }, 'Granted +250 XP')
-                      }
-                    >
-                      <Sparkles size={13} /> +250 XP
-                    </button>
-
-                    <button
-                      type="button"
-                      className={`btn btn-sm ${row.is_banned ? 'btn-success' : 'btn-danger'}`}
-                      onClick={() =>
-                        void handleCloudAction(
-                          row,
-                          {
-                            isBanned: !row.is_banned,
-                            banReason: row.is_banned ? null : banReasonDraft,
-                          },
-                          row.is_banned ? 'Unbanned player' : 'Banned player'
-                        )
-                      }
-                    >
-                      {row.is_banned ? <CheckCircle2 size={13} /> : <Ban size={13} />}
-                      {row.is_banned ? 'Unban' : 'Ban Player'}
+                      Set Level
                     </button>
                   </div>
                 </div>
-              );
-            })
-          )}
-        </div>
-      ) : (
-        <div className="editorial-card" style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-          <div style={{ fontSize: '0.82rem', color: 'var(--ink-3)', fontWeight: 600 }}>
-            Local Accounts ({filteredLocal.length})
-          </div>
-          {filteredLocal.map((acc) => (
-            <div
-              key={acc.accountId}
-              style={{
-                padding: '12px 14px',
-                borderRadius: 10,
-                background: 'var(--surface-subtle)',
-                border: '1px solid var(--border)',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'space-between',
-                gap: 10,
-                flexWrap: 'wrap',
-              }}
-            >
-              <div>
-                <strong>{acc.customization.displayName}</strong>{' '}
-                <span className="mono" style={{ color: 'var(--accent)', fontSize: '0.8rem' }}>
-                  {acc.tag}
-                </span>{' '}
-                <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '0.8rem' }}>
-                  · {acc.elo} ELO
-                </span>
+
+                {/* Role, Supporter & Timed Ban Actions */}
+                <div style={{ display: 'flex', flexWrap: 'wrap', gap: 6 }}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      void handleCloudAction(
+                        row,
+                        { supporterUnlocked: !row.supporter_unlocked },
+                        row.supporter_unlocked ? 'Revoked Supporter Pack' : 'Granted Supporter Pack'
+                      )
+                    }
+                  >
+                    <Gift size={13} /> {row.supporter_unlocked ? 'Revoke Supporter' : 'Grant Supporter Pack'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    onClick={() =>
+                      void handleCloudAction(
+                        row,
+                        {
+                          role: row.role === 'dev' ? 'player' : 'dev',
+                          grantTitleId: row.role === 'dev' ? 'challenger' : 'dev',
+                        },
+                        row.role === 'dev' ? 'Removed DEV role' : 'Granted DEV role & title'
+                      )
+                    }
+                  >
+                    <Crown size={13} /> {row.role === 'dev' ? 'Remove DEV' : 'Make DEV'}
+                  </button>
+
+                  <button
+                    type="button"
+                    className={`btn btn-sm ${isActivelyBanned ? 'btn-success' : 'btn-danger'}`}
+                    onClick={() => {
+                      const until = isActivelyBanned ? null : computeBannedUntil();
+                      const durLabel = BAN_DURATIONS.find((d) => d.id === banDurationId)?.label || 'Permanent';
+                      void handleCloudAction(
+                        row,
+                        {
+                          isBanned: !isActivelyBanned,
+                          banReason: isActivelyBanned ? null : banReasonDraft,
+                          bannedUntil: until,
+                        },
+                        isActivelyBanned ? 'Unbanned player' : `Banned player (${durLabel})`
+                      );
+                    }}
+                  >
+                    {isActivelyBanned ? <CheckCircle2 size={13} /> : <Ban size={13} />}
+                    {isActivelyBanned ? 'Unban' : `Ban (${BAN_DURATIONS.find((d) => d.id === banDurationId)?.label})`}
+                  </button>
+                </div>
               </div>
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() =>
-                    onLocalAdminPatch(acc.accountId, { supporterUnlocked: !acc.supporterUnlocked })
-                  }
-                >
-                  {acc.supporterUnlocked ? 'Revoke Supporter' : 'Grant Supporter'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => onLocalAdminPatch(acc.accountId, { elo: acc.elo + 100 })}
-                >
-                  +100 ELO
-                </button>
-                <button
-                  type="button"
-                  className={`btn btn-sm ${acc.isBanned ? 'btn-success' : 'btn-danger'}`}
-                  onClick={() =>
-                    onLocalAdminPatch(acc.accountId, {
-                      isBanned: !acc.isBanned,
-                      banReason: acc.isBanned ? undefined : banReasonDraft,
-                    })
-                  }
-                >
-                  {acc.isBanned ? 'Unban' : 'Ban'}
-                </button>
-              </div>
-            </div>
-          ))}
-        </div>
-      )}
+            );
+          })
+        )}
+      </div>
     </div>
   );
 };

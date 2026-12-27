@@ -1,13 +1,13 @@
 /**
- * Acoustic & tactile Web Audio synthesizer.
- * Uses filtered noise transients and warm sine harmonics (woodblock, felt,
- * card-slide, and soft Rhodes chimes) instead of harsh robotic square/sawtooth waves.
+ * Gentle, natural Web Audio synthesizer for ThePit.
+ * Uses a quadratic master gain curve (much softer default loudness) and warm,
+ * heavily low-pass filtered acoustic transients (felt, soft wood, quiet chimes).
  */
 class SoundEngine {
   private ctx: AudioContext | null = null;
   private noiseBuffer: AudioBuffer | null = null;
   private enabled = true;
-  private volume = 0.75;
+  private volume = 0.6;
   private pack: 'tactile-wood' | 'minimal-synth' | 'arcade-crisp' = 'tactile-wood';
 
   public setEnabled(enabled: boolean) {
@@ -32,6 +32,12 @@ class SoundEngine {
 
   public getPack() {
     return this.pack;
+  }
+
+  /** Smooth quadratic perceptual gain so 50-75% is genuinely gentle & never harsh */
+  private scaled(baseVol: number): number {
+    const curve = this.volume * this.volume * 0.34;
+    return Math.max(0.0001, baseVol * curve);
   }
 
   private getContext(): AudioContext | null {
@@ -61,16 +67,16 @@ class SoundEngine {
     const length = Math.floor(ctx.sampleRate * 0.25);
     const buffer = ctx.createBuffer(1, length, ctx.sampleRate);
     const data = buffer.getChannelData(0);
-    // Soft pink-ish noise (warmer than raw white noise)
+    // Warm brown/pink noise — very soft, zero high-frequency hiss
     let b0 = 0;
     let b1 = 0;
     let b2 = 0;
     for (let i = 0; i < length; i++) {
       const white = Math.random() * 2 - 1;
-      b0 = 0.997 * b0 + white * 0.029;
-      b1 = 0.985 * b1 + white * 0.032;
-      b2 = 0.95 * b2 + white * 0.048;
-      data[i] = (b0 + b1 + b2 + white * 0.18) * 1.4;
+      b0 = 0.996 * b0 + white * 0.025;
+      b1 = 0.982 * b1 + white * 0.028;
+      b2 = 0.94 * b2 + white * 0.04;
+      data[i] = (b0 + b1 + b2) * 1.1;
     }
     this.noiseBuffer = buffer;
     return buffer;
@@ -81,7 +87,7 @@ class SoundEngine {
     filterType: BiquadFilterType,
     freq: number,
     q: number,
-    volume: number,
+    baseVol: number,
     delay = 0
   ) {
     const ctx = this.getContext();
@@ -97,9 +103,9 @@ class SoundEngine {
     filter.Q.setValueAtTime(q, now);
 
     const gain = ctx.createGain();
-    const v = Math.max(0.0001, volume * this.volume);
+    const v = this.scaled(baseVol);
     gain.gain.setValueAtTime(0.0001, now);
-    gain.gain.linearRampToValueAtTime(v, now + Math.min(0.008, duration * 0.25));
+    gain.gain.linearRampToValueAtTime(v, now + Math.min(0.01, duration * 0.3));
     gain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
     src.connect(filter);
@@ -113,25 +119,24 @@ class SoundEngine {
   private warmTone(
     freq: number,
     duration: number,
-    volume = 0.055,
+    baseVol = 0.05,
     delay = 0,
     endFreq?: number,
-    harmonicMix = 0.22
+    harmonicMix = 0.12
   ) {
     const ctx = this.getContext();
     if (!ctx) return;
 
     const now = ctx.currentTime + delay;
-    const v = Math.max(0.0001, volume * this.volume);
+    const v = this.scaled(baseVol);
     const masterGain = ctx.createGain();
     masterGain.gain.setValueAtTime(0.0001, now);
-    masterGain.gain.linearRampToValueAtTime(v, now + 0.009);
+    masterGain.gain.linearRampToValueAtTime(v, now + 0.014);
     masterGain.gain.exponentialRampToValueAtTime(0.0001, now + duration);
 
-    // Low-pass filter keeps everything silky and never brittle
     const lp = ctx.createBiquadFilter();
     lp.type = 'lowpass';
-    lp.frequency.setValueAtTime(Math.min(2800, freq * 3.2), now);
+    lp.frequency.setValueAtTime(Math.min(1800, freq * 2.4), now);
 
     const osc1 = ctx.createOscillator();
     osc1.type = 'sine';
@@ -139,7 +144,6 @@ class SoundEngine {
     if (endFreq !== undefined) {
       osc1.frequency.exponentialRampToValueAtTime(Math.max(40, endFreq), now + duration);
     }
-
     osc1.connect(lp);
 
     if (harmonicMix > 0) {
@@ -151,7 +155,7 @@ class SoundEngine {
         osc2.frequency.exponentialRampToValueAtTime(Math.max(80, endFreq * 2), now + duration);
       }
       hGain.gain.setValueAtTime(harmonicMix, now);
-      hGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.65);
+      hGain.gain.exponentialRampToValueAtTime(0.001, now + duration * 0.55);
       osc2.connect(hGain);
       hGain.connect(lp);
       osc2.start(now);
@@ -165,96 +169,98 @@ class SoundEngine {
     osc1.stop(now + duration + 0.03);
   }
 
-  /** Soft tactile UI switch tap */
+  /** Feather-soft tactile UI tap for lobby & buttons */
   public click() {
     if (this.pack === 'minimal-synth') {
-      this.warmTone(520, 0.04, 0.032, 0, 440, 0.08);
+      this.warmTone(380, 0.038, 0.045, 0, 320, 0.04);
       return;
     }
     if (this.pack === 'arcade-crisp') {
-      this.warmTone(760, 0.038, 0.036, 0, 920, 0.28);
-      this.filteredNoise(0.015, 'highpass', 2400, 1.4, 0.035);
+      this.warmTone(560, 0.032, 0.042, 0, 640, 0.14);
       return;
     }
-    this.filteredNoise(0.022, 'bandpass', 1400, 1.8, 0.055);
-    this.warmTone(220, 0.035, 0.032, 0, 130, 0);
+    this.filteredNoise(0.02, 'lowpass', 950, 0.9, 0.09);
+    this.warmTone(175, 0.03, 0.045, 0, 115, 0);
   }
 
-  /** Warm wooden piece / bakelite tile placement clack */
+  /** Subtle tab switch / navigation tick */
+  public tab() {
+    this.filteredNoise(0.024, 'bandpass', 780, 1.2, 0.075);
+    this.warmTone(240, 0.035, 0.03, 0, 195, 0);
+  }
+
+  /** Natural warm piece / bakelite tile placement */
   public move() {
     const jitter = 0.96 + Math.random() * 0.08;
     if (this.pack === 'minimal-synth') {
-      this.warmTone(392 * jitter, 0.075, 0.042, 0, 440 * jitter, 0.12);
+      this.warmTone(330 * jitter, 0.07, 0.055, 0, 360 * jitter, 0.08);
       return;
     }
     if (this.pack === 'arcade-crisp') {
-      this.warmTone(580 * jitter, 0.05, 0.04, 0, 740 * jitter, 0.25);
-      this.filteredNoise(0.02, 'bandpass', 2000, 2.0, 0.05);
+      this.warmTone(480 * jitter, 0.045, 0.05, 0, 580 * jitter, 0.16);
       return;
     }
-    this.filteredNoise(0.028, 'bandpass', 1100 * jitter, 2.2, 0.075);
-    this.warmTone(290 * jitter, 0.055, 0.05, 0, 155 * jitter, 0.15);
-    this.warmTone(640 * jitter, 0.028, 0.022, 0.003, 520 * jitter, 0);
+    this.filteredNoise(0.028, 'bandpass', 820 * jitter, 1.6, 0.11);
+    this.warmTone(225 * jitter, 0.052, 0.07, 0, 130 * jitter, 0.08);
   }
 
-  /** Crisp paper card slide / tile draw swoosh */
+  /** Soft felt card slide / tile draw */
   public card() {
-    const jitter = 0.94 + Math.random() * 0.12;
-    this.filteredNoise(0.068, 'bandpass', 2200 * jitter, 1.1, 0.085);
-    this.warmTone(380 * jitter, 0.04, 0.018, 0.01, 260, 0);
+    const jitter = 0.95 + Math.random() * 0.1;
+    this.filteredNoise(0.06, 'bandpass', 1450 * jitter, 0.9, 0.1);
+    this.warmTone(290 * jitter, 0.035, 0.022, 0.008, 210, 0);
   }
 
-  /** Natural 3-tap wooden dice / stack-break clatter */
+  /** Soft wooden dice / tile rattle */
   public dice() {
     const taps = [
-      { d: 0, f: 420, v: 0.048 },
-      { d: 0.055, f: 510, v: 0.042 },
-      { d: 0.115, f: 380, v: 0.055 },
+      { d: 0, f: 310, v: 0.06 },
+      { d: 0.06, f: 370, v: 0.052 },
+      { d: 0.125, f: 285, v: 0.065 },
     ];
     for (const t of taps) {
-      this.filteredNoise(0.024, 'bandpass', 1650, 2.0, 0.065, t.d);
-      this.warmTone(t.f, 0.042, t.v, t.d, t.f * 0.72, 0.12);
+      this.filteredNoise(0.022, 'bandpass', 1100, 1.5, 0.085, t.d);
+      this.warmTone(t.f, 0.038, t.v, t.d, t.f * 0.72, 0.06);
     }
   }
 
-  /** Soft marimba roulette tick */
+  /** Quiet muffled wooden reel notch tick (lobby spin) */
   public rollTick(step = 0) {
-    const pentatonic = [329.63, 392.0, 440.0, 523.25, 587.33, 659.25];
-    const freq = pentatonic[step % pentatonic.length];
-    this.warmTone(freq, 0.065, 0.036, 0, undefined, 0.18);
-    this.filteredNoise(0.016, 'bandpass', 1800, 2.4, 0.03);
+    const jitter = 0.94 + (step % 4) * 0.03;
+    this.filteredNoise(0.018, 'bandpass', 900 * jitter, 1.8, 0.08);
+    this.warmTone(210 * jitter, 0.032, 0.042, 0, 150, 0.04);
   }
 
-  /** Warm Rhodes selection chime */
+  /** Warm gentle selection chime */
   public rollSelect() {
-    this.warmTone(523.25, 0.26, 0.055, 0, undefined, 0.25);
-    this.warmTone(783.99, 0.34, 0.052, 0.075, undefined, 0.22);
+    this.warmTone(392.0, 0.24, 0.065, 0, undefined, 0.14);
+    this.warmTone(523.25, 0.32, 0.06, 0.07, undefined, 0.12);
   }
 
-  /** Muted low wooden thud for invalid action */
+  /** Soft dull wooden thud for invalid action */
   public error() {
-    this.warmTone(155, 0.095, 0.055, 0, 105, 0.05);
-    this.filteredNoise(0.035, 'lowpass', 480, 1.0, 0.04);
+    this.warmTone(135, 0.085, 0.065, 0, 95, 0);
+    this.filteredNoise(0.03, 'lowpass', 380, 0.8, 0.055);
   }
 
-  /** Airy warm major-9th acoustic chime */
+  /** Airy, quiet acoustic major-9th win chord */
   public win() {
-    const notes = [523.25, 659.25, 783.99, 987.77, 1174.66];
+    const notes = [392.0, 493.88, 587.33, 783.99];
     notes.forEach((n, idx) => {
-      this.warmTone(n, 0.42, 0.048, idx * 0.075, undefined, 0.24);
+      this.warmTone(n, 0.42, 0.055, idx * 0.085, undefined, 0.14);
     });
   }
 
-  /** Calm muted two-note soft resolve */
+  /** Calm soft muted resolve on defeat */
   public lose() {
-    this.warmTone(329.63, 0.28, 0.045, 0, undefined, 0.14);
-    this.warmTone(261.63, 0.42, 0.045, 0.14, undefined, 0.12);
+    this.warmTone(293.66, 0.26, 0.052, 0, undefined, 0.08);
+    this.warmTone(220.0, 0.42, 0.052, 0.14, undefined, 0.06);
   }
 
-  /** Gentle neutral bell */
+  /** Gentle neutral bell on draw */
   public draw() {
-    this.warmTone(392.0, 0.24, 0.045, 0, undefined, 0.18);
-    this.warmTone(440.0, 0.3, 0.045, 0.11, undefined, 0.18);
+    this.warmTone(329.63, 0.22, 0.05, 0, undefined, 0.1);
+    this.warmTone(392.0, 0.28, 0.05, 0.11, undefined, 0.1);
   }
 }
 

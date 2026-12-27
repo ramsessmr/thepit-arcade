@@ -274,6 +274,7 @@ export interface PlayerProfile {
   role?: 'player' | 'dev';
   isBanned?: boolean;
   banReason?: string;
+  bannedUntil?: string | null;
   elo: number;
   xp: number;
   level: number;
@@ -694,6 +695,7 @@ export function applyMatchResult(
     duelMode?: DuelMode;
     durationSec?: number;
     isFriendDuel?: boolean;
+    eloPenaltyMultiplier?: number;
   }
 ): { profile: PlayerProfile; reward: MatchRewardSummary } {
   const {
@@ -706,6 +708,7 @@ export function applyMatchResult(
     duelMode,
     durationSec = 30,
     isFriendDuel = false,
+    eloPenaltyMultiplier = 1,
   } = opts;
 
   const previousElo = profile.elo;
@@ -754,8 +757,8 @@ export function applyMatchResult(
     );
   } else if (outcome === 'loss') {
     newStreak = profile.currentStreak < 0 ? profile.currentStreak - 1 : -1;
-    const rawDelta = Math.round(cfg.k * (0 - expectedScore));
-    eloDelta = Math.min(-4, rawDelta);
+    const rawDelta = Math.round(cfg.k * (0 - expectedScore) * eloPenaltyMultiplier);
+    eloDelta = Math.min(-3, rawDelta);
     xpGain = 15;
 
     existingGameStats.losses += 1;

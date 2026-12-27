@@ -449,11 +449,13 @@ function layoutInitialRack(tiles: RemiTile[]): Array<RemiTile | null> {
   return slots;
 }
 
-function placeInSmartEmptySlot(slots: Array<RemiTile | null>, tile: RemiTile): Array<RemiTile | null> {
+function placeInSmartEmptySlot(
+  slots: Array<RemiTile | null>,
+  tile: RemiTile
+): { nextSlots: Array<RemiTile | null>; placedIdx: number } {
   const next = [...slots];
   const { validSlotIndices } = analyzeRackRows(slots);
 
-  // 1. Prefer an empty slot whose immediate left/right neighbors are NOT valid formations
   for (let i = TOTAL_SLOTS - 1; i >= 0; i--) {
     if (next[i] !== null) continue;
     const col = i % SLOTS_PER_ROW;
@@ -461,14 +463,13 @@ function placeInSmartEmptySlot(slots: Array<RemiTile | null>, tile: RemiTile): A
     const rightTouchesValid = col < SLOTS_PER_ROW - 1 && validSlotIndices.has(i + 1);
     if (!leftTouchesValid && !rightTouchesValid) {
       next[i] = tile;
-      return next;
+      return { nextSlots: next, placedIdx: i };
     }
   }
 
-  // 2. Fallback: first empty slot
   const idx = next.findIndex((s) => s === null);
   if (idx >= 0) next[idx] = tile;
-  return next;
+  return { nextSlots: next, placedIdx: idx };
 }
 
 const TileCard: React.FC<{
@@ -563,6 +564,7 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [dragFromSlot, setDragFromSlot] = useState<number | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
+  const [dragOverDiscard, setDragOverDiscard] = useState(false);
   // Turn 1 starts in 'discard' phase because starting player has 15 tiles!
   const [phase, setPhase] = useState<'draw' | 'discard' | 'ai'>('discard');
   const [statusMsg, setStatusMsg] = useState(
@@ -640,12 +642,13 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     }
     sound.card();
     const drawn = stock[stock.length - 1];
+    const { nextSlots, placedIdx } = placeInSmartEmptySlot(slots, drawn);
     setStock((prev) => prev.slice(0, -1));
-    setSlots((prev) => placeInSmartEmptySlot(prev, drawn));
+    setSlots(nextSlots);
     setPhase('discard');
-    setSelectedSlot(null);
+    setSelectedSlot(placedIdx >= 0 ? placedIdx : null);
     setStatusMsg(
-      `Drew ${drawn.isJoker ? '★ JOKER' : `${drawn.num} ${COLOR_NAME[drawn.color as TileColor]}`} from Stock. Arrange and discard 1 tile.`
+      `Drew ${drawn.isJoker ? '★ JOKER' : `${drawn.num} ${COLOR_NAME[drawn.color as TileColor]}`} (auto-selected). Click Discard or drag any tile to Last Discarded.`
     );
   };
 
@@ -653,12 +656,13 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     if (phase !== 'draw' || discardPile.length === 0 || finishedRef.current) return;
     sound.card();
     const top = discardPile[discardPile.length - 1];
+    const { nextSlots, placedIdx } = placeInSmartEmptySlot(slots, top);
     setDiscardPile((prev) => prev.slice(0, -1));
-    setSlots((prev) => placeInSmartEmptySlot(prev, top));
+    setSlots(nextSlots);
     setPhase('discard');
-    setSelectedSlot(null);
+    setSelectedSlot(placedIdx >= 0 ? placedIdx : null);
     setStatusMsg(
-      `Picked up ${top.isJoker ? '★ JOKER' : `${top.num} ${COLOR_NAME[top.color as TileColor]}`} from Discard. Discard 1 tile to end turn.`
+      `Picked up ${top.isJoker ? '★ JOKER' : `${top.num} ${COLOR_NAME[top.color as TileColor]}`} (auto-selected). Discard 1 tile to end turn.`
     );
   };
 
@@ -771,22 +775,23 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     );
   };
 
-  const handleDiscardSelected = () => {
-    if (phase !== 'discard' || selectedSlot === null || finishedRef.current) return;
-    const tile = slots[selectedSlot];
+  const discardFromSlot = (slotIdx: number) => {
+    if (phase !== 'discard' || finishedRef.current) return;
+    const tile = slots[slotIdx];
     if (!tile) return;
 
     sound.move();
     const nextSlots = [...slots];
-    nextSlots[selectedSlot] = null;
+    nextSlots[slotIdx] = null;
     const nextDiscard = [...discardPile, tile];
     const remaining14 = nextSlots.filter((t): t is RemiTile => t !== null);
 
     setSlots(nextSlots);
     setDiscardPile(nextDiscard);
     setSelectedSlot(null);
+    setDragFromSlot(null);
+    setDragOverDiscard(false);
 
-    // Check if the remaining 14 tiles on the 2-row board are completely valid -> Instant Close!
     const postAnalysis = analyzeRackRows(nextSlots);
     if (remaining14.length === 14 && (postAnalysis.allTilesValid || partitionTiles(remaining14) !== null)) {
       finishOnce(
@@ -800,6 +805,11 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     setPhase('ai');
     setStatusMsg('AI is arranging its rack...');
     runAiTurn(aiHand, stock, nextDiscard, remaining14);
+  };
+
+  const handleDiscardSelected = () => {
+    if (selectedSlot === null) return;
+    discardFromSlot(selectedSlot);
   };
 
   const sortByNum = () => {
@@ -952,10 +962,36 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
             </button>
           </div>
 
-          {/* Discard + Take Discard */}
-          <div>
-            <div style={{ fontSize: '0.75rem', color: 'var(--ink-3)', marginBottom: 8, fontWeight: 600 }}>
-              Last Discarded {phase === 'draw' && topDiscard ? '· Click tile or Take Discard' : ''}
+          {/* Discard + Take Discard + Drag-to-Discard Dropzone */}
+          <div
+            onDragOver={(e) => {
+              if (phase === 'discard' && dragFromSlot !== null) {
+                e.preventDefault();
+                setDragOverDiscard(true);
+              }
+            }}
+            onDragLeave={() => setDragOverDiscard(false)}
+            onDrop={(e) => {
+              e.preventDefault();
+              setDragOverDiscard(false);
+              if (phase === 'discard' && dragFromSlot !== null) {
+                discardFromSlot(dragFromSlot);
+              }
+            }}
+            style={{
+              padding: '8px 12px',
+              borderRadius: 12,
+              background: dragOverDiscard ? 'rgba(198, 241, 53, 0.12)' : 'transparent',
+              border: dragOverDiscard ? '1.5px dashed var(--accent)' : '1.5px dashed transparent',
+              transition: 'background 0.14s ease, border-color 0.14s ease',
+            }}
+          >
+            <div style={{ fontSize: '0.75rem', color: dragOverDiscard ? 'var(--accent)' : 'var(--ink-3)', marginBottom: 8, fontWeight: 600 }}>
+              {dragOverDiscard
+                ? 'Release to Discard tile'
+                : phase === 'discard'
+                ? 'Last Discarded · Drag a tile here to discard'
+                : `Last Discarded ${topDiscard ? '· Click tile or Take Discard' : ''}`}
             </div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
               <button

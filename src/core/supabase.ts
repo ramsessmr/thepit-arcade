@@ -25,6 +25,7 @@ export interface CloudProfileRow {
   role: 'player' | 'dev';
   is_banned: boolean;
   ban_reason: string | null;
+  banned_until?: string | null;
   supporter_unlocked: boolean;
   elo: number;
   xp: number;
@@ -48,14 +49,19 @@ export interface CloudProfileRow {
 
 export function rowToPlayerProfile(row: CloudProfileRow, localFallback?: PlayerProfile): PlayerProfile {
   const base = createAccountProfile(row.display_name, 'email', row.email, row.id);
+  const banActive =
+    Boolean(row.is_banned) &&
+    (!row.banned_until || new Date(row.banned_until).getTime() > Date.now());
+
   return {
     ...base,
     accountId: row.id,
     email: row.email,
     tag: row.tag || base.tag,
     role: row.role === 'dev' ? 'dev' : 'player',
-    isBanned: Boolean(row.is_banned),
-    banReason: row.ban_reason || undefined,
+    isBanned: banActive,
+    banReason: banActive ? row.ban_reason || undefined : undefined,
+    bannedUntil: banActive ? row.banned_until || null : null,
     supporterUnlocked: Boolean(row.supporter_unlocked),
     elo: typeof row.elo === 'number' ? row.elo : 1000,
     xp: typeof row.xp === 'number' ? row.xp : 0,
@@ -318,9 +324,12 @@ export async function adminUpdateCloudPlayer(
   patch: {
     isBanned?: boolean;
     banReason?: string | null;
+    bannedUntil?: string | null;
     supporterUnlocked?: boolean;
     role?: 'player' | 'dev';
     elo?: number;
+    level?: number;
+    xp?: number;
     addXp?: number;
     grantTitleId?: string;
   }
@@ -330,9 +339,12 @@ export async function adminUpdateCloudPlayer(
     target_id: targetId,
     p_is_banned: patch.isBanned ?? null,
     p_ban_reason: patch.banReason ?? null,
+    p_banned_until: patch.bannedUntil ?? null,
     p_supporter_unlocked: patch.supporterUnlocked ?? null,
     p_role: patch.role ?? null,
     p_elo: patch.elo ?? null,
+    p_level: patch.level ?? null,
+    p_xp: patch.xp ?? null,
     p_add_xp: patch.addXp ?? null,
     p_grant_title_id: patch.grantTitleId ?? null,
   });

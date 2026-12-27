@@ -16,7 +16,8 @@ interface GameShellProps {
   matchFinished: boolean;
   onToggleSound: () => void;
   onOpenSettings: () => void;
-  onSurrender: () => void;
+  onForfeit: () => void;
+  onLeaveMatch: () => void;
   onExitToLobby: () => void;
   children: React.ReactNode;
 }
@@ -28,7 +29,8 @@ export const GameShell: React.FC<GameShellProps> = ({
   matchFinished,
   onToggleSound,
   onOpenSettings,
-  onSurrender,
+  onForfeit,
+  onLeaveMatch,
   onExitToLobby,
   children,
 }) => {
@@ -61,7 +63,7 @@ export const GameShell: React.FC<GameShellProps> = ({
     const interval = window.setInterval(() => {
       setTurnCountdown((prev) => {
         if (prev <= 1) {
-          onSurrender();
+          onForfeit();
           return 0;
         }
         return prev - 1;
@@ -174,23 +176,25 @@ export const GameShell: React.FC<GameShellProps> = ({
               <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
                 <button
                   type="button"
-                  className="btn btn-danger btn-sm"
-                  onClick={() => {
-                    setConfirmExit(false);
-                    onSurrender();
-                  }}
-                >
-                  <Flag size={13} /> Forfeit
-                </button>
-                <button
-                  type="button"
                   className="btn btn-secondary btn-sm"
                   onClick={() => {
                     setConfirmExit(false);
-                    onExitToLobby();
+                    onForfeit();
                   }}
+                  title="Honorable surrender — slightly smaller ELO loss than abandoning"
                 >
-                  Leave
+                  <Flag size={13} /> Forfeit (Reduced ELO)
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => {
+                    setConfirmExit(false);
+                    onLeaveMatch();
+                  }}
+                  title="Abandon match — counts as a full ELO loss"
+                >
+                  Leave (Full Loss)
                 </button>
                 <button
                   type="button"
@@ -205,9 +209,9 @@ export const GameShell: React.FC<GameShellProps> = ({
                 type="button"
                 className="btn btn-secondary btn-sm"
                 onClick={() => setConfirmExit(true)}
-                title="Surrender or return to Launcher (Esc)"
+                title="Forfeit or Leave match (Esc)"
               >
-                <Flag size={13} /> Surrender / Lobby
+                <Flag size={13} /> Leave / Forfeit
               </button>
             )}
           </div>

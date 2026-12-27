@@ -14,8 +14,10 @@ import {
 } from './core/ranking';
 import {
   claimCloudDevRole,
+  type CloudProfileRow,
   fetchCloudLeaderboard,
   fetchCurrentCloudSession,
+  rowToPlayerProfile,
   signInWithEmail,
   signOutCloud,
   signUpWithEmail,
@@ -228,6 +230,11 @@ export const App: React.FC = () => {
           <p style={{ margin: '0 0 12px', color: 'var(--ink-2)', fontSize: '0.92rem' }}>
             {profile.banReason || 'This account has been banned by a ThePit DEV.'}
           </p>
+          {profile.bannedUntil && (
+            <p className="mono" style={{ fontSize: '0.8rem', color: 'var(--warning)', margin: '0 0 10px' }}>
+              Suspended until: {new Date(profile.bannedUntil).toLocaleString()}
+            </p>
+          )}
           <p className="mono" style={{ fontSize: '0.8rem', color: 'var(--ink-3)', marginBottom: 18 }}>
             {profile.customization.displayName}{profile.tag}
           </p>
@@ -356,7 +363,7 @@ export const App: React.FC = () => {
     launchGame(duel.gamesQueue[duel.currentIndex], duel);
   };
 
-  const handleGameFinish = (result: GameResult) => {
+  const handleGameFinish = (result: GameResult, eloPenaltyMultiplier = 1) => {
     if (!activeGame || matchEnd) return;
 
     if (result.outcome === 'win') sound.win();
@@ -385,6 +392,7 @@ export const App: React.FC = () => {
       duelMode: activeDuel?.mode,
       durationSec,
       isFriendDuel: Boolean(activeDuel),
+      eloPenaltyMultiplier,
     });
 
     setProfile(updated);
@@ -430,8 +438,19 @@ export const App: React.FC = () => {
     });
   };
 
-  const handleSurrender = () => {
-    handleGameFinish({ outcome: 'loss', reason: 'Forfeited match.' });
+  const handleForfeit = () => {
+    // Honorable surrender: reduced ELO penalty (65% of full loss)
+    handleGameFinish({ outcome: 'loss', reason: 'Forfeited match (reduced ELO penalty).' }, 0.65);
+  };
+
+  const handleLeaveMidMatch = () => {
+    // Abandoning mid-match counts as a full ELO loss (100%)
+    handleGameFinish({ outcome: 'loss', reason: 'Abandoned match (full ELO loss).' }, 1.0);
+  };
+
+  const handleSelfCloudUpdated = (row: CloudProfileRow) => {
+    setProfile((prev) => (prev ? rowToPlayerProfile(row, prev) : prev));
+    void fetchCloudLeaderboard().then(setCloudAccounts);
   };
 
   const handleBackToHub = () => {
@@ -488,7 +507,8 @@ export const App: React.FC = () => {
             matchFinished={matchEnd !== null}
             onToggleSound={handleToggleSound}
             onOpenSettings={() => setSettingsOpen(true)}
-            onSurrender={handleSurrender}
+            onForfeit={handleForfeit}
+            onLeaveMatch={handleLeaveMidMatch}
             onExitToLobby={handleBackToHub}
           >
             <activeGame.Component
@@ -523,7 +543,7 @@ export const App: React.FC = () => {
             }}
             onUpdateCustomization={handleUpdateCustomization}
             onUpdateCosmetics={handleUpdateCosmetics}
-            onLocalAdminPatch={() => {}}
+            onSelfCloudUpdated={handleSelfCloudUpdated}
           />
         </div>
       )}

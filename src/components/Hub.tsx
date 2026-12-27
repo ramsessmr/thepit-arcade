@@ -39,6 +39,7 @@ import { LeaderboardView } from './LeaderboardView';
 import { ProfileView } from './ProfileView';
 import { FriendsView, type ActiveDuelConfig } from './FriendsView';
 import { AdminDevPanel } from './AdminDevPanel';
+import type { CloudProfileRow } from '../core/supabase';
 import { sound } from '../core/sound';
 
 type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile' | 'dev';
@@ -57,18 +58,7 @@ interface HubProps {
   onOpenSupport: () => void;
   onUpdateCustomization: (patch: Partial<ProfileCustomization>) => void;
   onUpdateCosmetics: (patch: Partial<CosmeticPreferences>) => void;
-  onLocalAdminPatch: (
-    accountId: string,
-    patch: {
-      isBanned?: boolean;
-      banReason?: string;
-      supporterUnlocked?: boolean;
-      role?: 'player' | 'dev';
-      elo?: number;
-      addXp?: number;
-      grantTitleId?: string;
-    }
-  ) => void;
+  onSelfCloudUpdated: (row: CloudProfileRow) => void;
 }
 
 const CATEGORIES: Array<'All' | GameCategory> = ['All', 'Strategy', 'Board', 'Card', 'Mini'];
@@ -91,7 +81,7 @@ export const Hub: React.FC<HubProps> = ({
   onOpenSupport,
   onUpdateCustomization,
   onUpdateCosmetics,
-  onLocalAdminPatch,
+  onSelfCloudUpdated,
 }) => {
   const [activeTab, setActiveTab] = useState<HubTab>('arcade');
   const [filter, setFilter] = useState<'All' | GameCategory>('All');
@@ -234,28 +224,40 @@ export const Hub: React.FC<HubProps> = ({
           <button
             type="button"
             className={`nav-tab ${activeTab === 'arcade' ? 'active' : ''}`}
-            onClick={() => setActiveTab('arcade')}
+            onClick={() => {
+              sound.tab();
+              setActiveTab('arcade');
+            }}
           >
             <LayoutGrid size={14} /> Launcher
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'friends' ? 'active' : ''}`}
-            onClick={() => setActiveTab('friends')}
+            onClick={() => {
+              sound.tab();
+              setActiveTab('friends');
+            }}
           >
             <Users size={14} /> Friends
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'leaderboards' ? 'active' : ''}`}
-            onClick={() => setActiveTab('leaderboards')}
+            onClick={() => {
+              sound.tab();
+              setActiveTab('leaderboards');
+            }}
           >
             <Trophy size={14} /> Top 100
           </button>
           <button
             type="button"
             className={`nav-tab ${activeTab === 'profile' ? 'active' : ''}`}
-            onClick={() => setActiveTab('profile')}
+            onClick={() => {
+              sound.tab();
+              setActiveTab('profile');
+            }}
           >
             <User size={14} /> Profile
           </button>
@@ -264,7 +266,10 @@ export const Hub: React.FC<HubProps> = ({
               type="button"
               className={`nav-tab ${activeTab === 'dev' ? 'active' : ''}`}
               style={{ color: activeTab === 'dev' ? 'var(--accent)' : undefined }}
-              onClick={() => setActiveTab('dev')}
+              onClick={() => {
+                sound.tab();
+                setActiveTab('dev');
+              }}
             >
               <ShieldAlert size={14} /> DEV
             </button>
@@ -327,8 +332,7 @@ export const Hub: React.FC<HubProps> = ({
       {activeTab === 'dev' && isDev ? (
         <AdminDevPanel
           profile={profile}
-          localAccounts={allAccounts}
-          onLocalAdminPatch={onLocalAdminPatch}
+          onSelfCloudUpdated={onSelfCloudUpdated}
         />
       ) : activeTab === 'friends' ? (
         <FriendsView
