@@ -5,10 +5,7 @@ import {
   Copy,
   FlaskConical,
   Gift,
-  LogIn,
   LogOut,
-  Mail,
-  Plus,
   RotateCcw,
   Timer,
   UserCheck,
@@ -17,23 +14,17 @@ import {
   X,
 } from 'lucide-react';
 import { REDEEM_CATALOG, type BugReportEntry, type PlayerProfile } from '../core/ranking';
-import { isCloudEnabled } from '../core/supabase';
 import { sound } from '../core/sound';
 
 type SettingsTab = 'audio' | 'account' | 'redeem' | 'bug' | 'dev';
 
 interface SettingsModalProps {
   profile: PlayerProfile;
-  allAccounts: PlayerProfile[];
   bugReports: BugReportEntry[];
   onClose: () => void;
   onToggleSound: () => void;
   onChangeVolume: (vol: number) => void;
   onChangeTurnTimer: (sec: number) => void;
-  onSwitchAccount: (accountId: string) => void;
-  onCreateAccount: (displayName: string, provider: 'local' | 'google', email?: string) => void;
-  onCloudSignUp: (email: string, password: string, displayName: string) => Promise<{ ok: boolean; message: string }>;
-  onCloudSignIn: (email: string, password: string) => Promise<{ ok: boolean; message: string }>;
   onCloudSignOut: () => Promise<void>;
   onRedeemCode: (code: string) => { ok: boolean; message: string };
   onSubmitBug: (category: string, message: string) => void;
@@ -43,16 +34,11 @@ interface SettingsModalProps {
 
 export const SettingsModal: React.FC<SettingsModalProps> = ({
   profile,
-  allAccounts,
   bugReports,
   onClose,
   onToggleSound,
   onChangeVolume,
   onChangeTurnTimer,
-  onSwitchAccount,
-  onCreateAccount,
-  onCloudSignUp,
-  onCloudSignIn,
   onCloudSignOut,
   onRedeemCode,
   onSubmitBug,
@@ -62,25 +48,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [tab, setTab] = useState<SettingsTab>('audio');
   const [copiedTag, setCopiedTag] = useState(false);
 
-  // Cloud Email/Password Auth state
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signup');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
-  const [authDisplayName, setAuthDisplayName] = useState('');
-  const [authBusy, setAuthBusy] = useState(false);
-  const [authFeedback, setAuthFeedback] = useState<{ ok: boolean; message: string } | null>(null);
-
-  // Redeem code state
   const [redeemInput, setRedeemInput] = useState('');
   const [redeemFeedback, setRedeemFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
-  // Account creation forms
-  const [newName, setNewName] = useState('');
-  const [googleOpen, setGoogleOpen] = useState(false);
-  const [googleEmail, setGoogleEmail] = useState('');
-  const [googleName, setGoogleName] = useState('');
-
-  // Bug form
   const [bugCategory, setBugCategory] = useState('Gameplay');
   const [bugMessage, setBugMessage] = useState('');
   const [bugSent, setBugSent] = useState(false);
@@ -91,48 +61,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     sound.click();
     setCopiedTag(true);
     window.setTimeout(() => setCopiedTag(false), 1600);
-  };
-
-  const handleCreateLocal = (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = newName.trim();
-    if (!trimmed) return;
-    sound.rollSelect();
-    onCreateAccount(trimmed, 'local');
-    setNewName('');
-  };
-
-  const handleCloudAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!authEmail.trim() || authPassword.length < 6) {
-      setAuthFeedback({ ok: false, message: 'Enter a valid email and a password (min 6 characters).' });
-      return;
-    }
-    setAuthBusy(true);
-    setAuthFeedback(null);
-    const res =
-      authMode === 'signup'
-        ? await onCloudSignUp(authEmail, authPassword, authDisplayName)
-        : await onCloudSignIn(authEmail, authPassword);
-    setAuthBusy(false);
-    setAuthFeedback(res);
-    if (res.ok) {
-      sound.rollSelect();
-      setAuthPassword('');
-    } else {
-      sound.error();
-    }
-  };
-
-  const handleGoogleSignIn = (e: React.FormEvent) => {
-    e.preventDefault();
-    const email = googleEmail.trim() || 'player@gmail.com';
-    const derivedName = googleName.trim() || email.split('@')[0] || 'GooglePlayer';
-    sound.rollSelect();
-    onCreateAccount(derivedName, 'google', email);
-    setGoogleOpen(false);
-    setGoogleEmail('');
-    setGoogleName('');
   };
 
   const handleRedeemSubmit = (e: React.FormEvent) => {
@@ -166,7 +94,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ThePit Settings
             </h3>
             <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginTop: 2 }}>
-              Audio, accounts, bug reports &amp; local test tools
+              Audio, account, redeem codes &amp; bug reports
             </div>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close settings">
@@ -214,7 +142,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             style={{ flex: 1, justifyContent: 'center' }}
             onClick={() => setTab('dev')}
           >
-            <FlaskConical size={14} /> Dev
+            <FlaskConical size={14} /> Test
           </button>
         </div>
 
@@ -269,18 +197,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                 style={{ width: '100%', accentColor: '#C6F135' }}
               />
               <div style={{ marginTop: 10, display: 'flex', gap: 8 }}>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => sound.move()}
-                >
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => sound.move()}>
                   Test Piece Sound
                 </button>
-                <button
-                  type="button"
-                  className="btn btn-secondary btn-sm"
-                  onClick={() => sound.win()}
-                >
+                <button type="button" className="btn btn-secondary btn-sm" onClick={() => sound.win()}>
                   Test Win Chime
                 </button>
               </div>
@@ -295,7 +215,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }}
             >
               <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontWeight: 700, fontSize: '0.9rem', marginBottom: 4 }}>
-                <Timer size={15} /> Turn Timer / AFK Guard (Local Duels)
+                <Timer size={15} /> Turn Timer / AFK Guard (Duels)
               </div>
               <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginBottom: 10 }}>
                 Optional per-turn countdown during friend duels so matches never stall.
@@ -319,13 +239,12 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
-        {/* TAB 2: ACCOUNTS & GOOGLE SIGN-IN */}
+        {/* TAB 2: ACCOUNT (Single Real Signed-In Account) */}
         {tab === 'account' && (
-          <div style={{ display: 'flex', flexDirection: 'column', gap: 16, maxHeight: 460, overflowY: 'auto' }}>
-            {/* Active Account Identity + Copy Tag */}
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div
               style={{
-                padding: 14,
+                padding: 16,
                 borderRadius: 12,
                 background: 'var(--surface-subtle)',
                 border: '1px solid var(--border)',
@@ -337,257 +256,69 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }}
             >
               <div>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <strong>{profile.customization.displayName}</strong>
-                  <span className="mono" style={{ color: 'var(--accent)', fontSize: '0.84rem', fontWeight: 700 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
+                  <strong style={{ fontSize: '1rem' }}>{profile.customization.displayName}</strong>
+                  <span className="mono" style={{ color: 'var(--accent)', fontSize: '0.86rem', fontWeight: 700 }}>
                     {profile.tag}
                   </span>
-                  {profile.authProvider === 'email' && (
-                    <span className="tier-chip" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>
-                      Cloud
-                    </span>
-                  )}
-                  {profile.authProvider === 'google' && (
-                    <span className="tier-chip" style={{ background: 'rgba(96, 165, 250, 0.16)', color: '#60A5FA' }}>
-                      Google
-                    </span>
-                  )}
                   {profile.role === 'dev' && (
                     <span className="tier-chip" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>
                       DEV
                     </span>
                   )}
+                  {profile.supporterUnlocked && (
+                    <span className="tier-chip" style={{ background: 'rgba(197, 160, 89, 0.16)', color: '#D4AF6A' }}>
+                      Supporter
+                    </span>
+                  )}
                 </div>
-                <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginTop: 2 }}>
-                  {profile.email ? profile.email : 'Local ThePit Account'} · {profile.elo} ELO
+                <div style={{ fontSize: '0.8rem', color: 'var(--ink-3)', marginTop: 4 }}>
+                  {profile.email || 'Cloud Account'} · {profile.elo} ELO · Level {profile.level}
                 </div>
               </div>
-              <div style={{ display: 'flex', gap: 6 }}>
-                <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTag}>
-                  {copiedTag ? <Check size={14} /> : <Copy size={14} />}
-                  {copiedTag ? 'Copied' : 'Copy Tag'}
-                </button>
-                {profile.authProvider === 'email' && (
-                  <button
-                    type="button"
-                    className="btn btn-danger btn-sm"
-                    onClick={() => void onCloudSignOut()}
-                  >
-                    <LogOut size={13} /> Sign Out
-                  </button>
-                )}
-              </div>
+              <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTag}>
+                {copiedTag ? <Check size={14} /> : <Copy size={14} />}
+                {copiedTag ? 'Copied' : 'Copy Tag'}
+              </button>
             </div>
 
-            {/* Real Cloud Email & Password Auth (Supabase) */}
-            {isCloudEnabled && profile.authProvider !== 'email' && (
-              <form
-                onSubmit={handleCloudAuthSubmit}
-                style={{
-                  padding: 14,
-                  borderRadius: 12,
-                  background: 'var(--surface-subtle)',
-                  border: '1px solid var(--border-strong)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
-                }}
-              >
-                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                  <span style={{ fontWeight: 700, fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
-                    <Mail size={14} style={{ color: 'var(--accent)' }} />
-                    {authMode === 'signup' ? 'Create Cloud Account (Email & Password)' : 'Sign In (Email & Password)'}
-                  </span>
-                  <button
-                    type="button"
-                    className="btn btn-ghost btn-sm"
-                    style={{ padding: '4px 8px', fontSize: '0.76rem' }}
-                    onClick={() => {
-                      setAuthMode((m) => (m === 'signup' ? 'signin' : 'signup'));
-                      setAuthFeedback(null);
-                    }}
-                  >
-                    {authMode === 'signup' ? 'Have an account? Sign In' : 'New here? Sign Up'}
-                  </button>
+            <div
+              style={{
+                padding: 14,
+                borderRadius: 12,
+                background: 'var(--surface-subtle)',
+                border: '1px solid var(--border)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Session &amp; Sign Out</div>
+                <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)' }}>
+                  Your rating, cosmetics, and match history are synced to ThePit Cloud.
                 </div>
-
-                {authMode === 'signup' && (
-                  <input
-                    type="text"
-                    maxLength={20}
-                    className="text-input"
-                    placeholder="Display Name (e.g. Ramses)"
-                    value={authDisplayName}
-                    onChange={(e) => setAuthDisplayName(e.target.value)}
-                  />
-                )}
-                <input
-                  type="email"
-                  required
-                  className="text-input"
-                  placeholder="Email address"
-                  value={authEmail}
-                  onChange={(e) => setAuthEmail(e.target.value)}
-                />
-                <input
-                  type="password"
-                  required
-                  minLength={6}
-                  className="text-input"
-                  placeholder="Password (min 6 characters)"
-                  value={authPassword}
-                  onChange={(e) => setAuthPassword(e.target.value)}
-                />
-                <button type="submit" className="btn btn-primary btn-sm" disabled={authBusy}>
-                  {authBusy
-                    ? 'Connecting...'
-                    : authMode === 'signup'
-                    ? 'Create Account & Sync to Cloud'
-                    : 'Sign In to ThePit'}
-                </button>
-                {authFeedback && (
-                  <div
-                    style={{
-                      fontSize: '0.8rem',
-                      fontWeight: 600,
-                      color: authFeedback.ok ? 'var(--success)' : 'var(--danger)',
-                    }}
-                  >
-                    {authFeedback.message}
-                  </div>
-                )}
-              </form>
-            )}
-
-            {/* Google Sign-In (Preferred) */}
-            {!googleOpen ? (
+              </div>
               <button
                 type="button"
-                className="btn btn-primary"
-                style={{ width: '100%' }}
-                onClick={() => setGoogleOpen(true)}
-              >
-                <LogIn size={16} /> Continue with Google (Local Sync)
-              </button>
-            ) : (
-              <form
-                onSubmit={handleGoogleSignIn}
-                style={{
-                  padding: 14,
-                  borderRadius: 12,
-                  background: 'var(--surface-subtle)',
-                  border: '1px solid var(--border-strong)',
-                  display: 'flex',
-                  flexDirection: 'column',
-                  gap: 10,
+                className="btn btn-danger btn-sm"
+                onClick={() => {
+                  onClose();
+                  void onCloudSignOut();
                 }}
               >
-                <div style={{ fontWeight: 700, fontSize: '0.88rem' }}>
-                  Sign in with Google (Simulated Local Profile)
-                </div>
-                <input
-                  type="email"
-                  required
-                  className="text-input"
-                  placeholder="you@gmail.com"
-                  value={googleEmail}
-                  onChange={(e) => setGoogleEmail(e.target.value)}
-                />
-                <input
-                  type="text"
-                  maxLength={20}
-                  className="text-input"
-                  placeholder="Display name (optional)"
-                  value={googleName}
-                  onChange={(e) => setGoogleName(e.target.value)}
-                />
-                <div style={{ display: 'flex', gap: 8 }}>
-                  <button type="submit" className="btn btn-primary btn-sm">
-                    Connect Google Account
-                  </button>
-                  <button type="button" className="btn btn-ghost btn-sm" onClick={() => setGoogleOpen(false)}>
-                    Cancel
-                  </button>
-                </div>
-              </form>
-            )}
-
-            {/* Create Local Account */}
-            <form onSubmit={handleCreateLocal} style={{ display: 'flex', gap: 8 }}>
-              <input
-                type="text"
-                maxLength={20}
-                className="text-input"
-                placeholder="Create new local account (auto #TAG)..."
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-              />
-              <button type="submit" className="btn btn-secondary btn-sm" style={{ flexShrink: 0 }}>
-                <Plus size={14} /> Create
+                <LogOut size={14} /> Sign Out
               </button>
-            </form>
-
-            {/* Local Account Switcher */}
-            <div>
-              <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
-                Local Account Switcher ({allAccounts.length})
-              </div>
-              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
-                {allAccounts.map((acc) => {
-                  const isActive = acc.accountId === profile.accountId;
-                  return (
-                    <div
-                      key={acc.accountId}
-                      style={{
-                        display: 'flex',
-                        alignItems: 'center',
-                        justifyContent: 'space-between',
-                        padding: '9px 12px',
-                        borderRadius: 10,
-                        background: isActive ? 'rgba(198, 241, 53, 0.08)' : 'var(--surface-subtle)',
-                        border: isActive ? '1px solid rgba(198, 241, 53, 0.4)' : '1px solid var(--border)',
-                      }}
-                    >
-                      <div>
-                        <span style={{ fontWeight: 700, fontSize: '0.88rem' }}>
-                          {acc.customization.displayName}
-                        </span>{' '}
-                        <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--ink-3)' }}>
-                          {acc.tag}
-                        </span>
-                        <span className="mono" style={{ fontSize: '0.78rem', color: 'var(--ink-2)', marginLeft: 10 }}>
-                          {acc.elo} ELO
-                        </span>
-                      </div>
-                      {isActive ? (
-                        <span style={{ fontSize: '0.76rem', color: 'var(--accent)', fontWeight: 700 }}>
-                          Active
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          className="btn btn-secondary btn-sm"
-                          onClick={() => {
-                            sound.click();
-                            onSwitchAccount(acc.accountId);
-                          }}
-                        >
-                          Switch
-                        </button>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
             </div>
           </div>
         )}
 
-        {/* TAB: REDEEM CODES */}
+        {/* TAB 3: REDEEM CODES */}
         {tab === 'redeem' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 16 }}>
             <div style={{ fontSize: '0.84rem', color: 'var(--ink-2)', lineHeight: 1.5 }}>
-              Redeem exclusive ThePit codes to unlock special titles, avatar frames, and XP boosts on your active account.
+              Redeem exclusive ThePit codes to unlock special titles, avatar frames, and XP boosts on your account.
             </div>
 
             <form onSubmit={handleRedeemSubmit} style={{ display: 'flex', gap: 8 }}>
@@ -624,7 +355,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 
             <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14 }}>
               <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
-                Redeemed on {profile.customization.displayName} ({profile.redeemedCodes.length})
+                Redeemed Codes ({profile.redeemedCodes.length})
               </div>
               {profile.redeemedCodes.length === 0 ? (
                 <div style={{ fontSize: '0.82rem', color: 'var(--ink-3)' }}>
@@ -661,7 +392,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
-        {/* TAB 3: BUG REPORT */}
+        {/* TAB 4: BUG REPORT */}
         {tab === 'bug' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <form onSubmit={handleBugSubmit} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -688,7 +419,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               />
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                 <span style={{ fontSize: '0.76rem', color: 'var(--ink-3)' }}>
-                  Saved locally with ELO &amp; account context
+                  Saved with account &amp; ELO context
                 </span>
                 <button type="submit" className="btn btn-primary btn-sm">
                   <Bug size={14} /> Submit Bug Report
@@ -705,7 +436,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             {bugReports.length > 0 && (
               <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
                 <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginBottom: 8, fontWeight: 600 }}>
-                  Recent Local Reports ({bugReports.length})
+                  Recent Reports ({bugReports.length})
                 </div>
                 <div style={{ maxHeight: 130, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {bugReports.slice(0, 5).map((r) => (
@@ -728,32 +459,20 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
-        {/* TAB 4: DEV / TEST HELPER */}
+        {/* TAB 5: TEST HELPER */}
         {tab === 'dev' && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ fontSize: '0.84rem', color: 'var(--ink-2)', lineHeight: 1.5 }}>
-              Quickly test rank promotions, quests, badges, and match summary modals locally without finishing a full game.
+              Quickly test rank transitions, quests, badges, and match summary modals.
             </div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, 1fr)', gap: 10 }}>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => onSimulateMatch('win')}
-              >
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSimulateMatch('win')}>
                 Simulate Win
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => onSimulateMatch('loss')}
-              >
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSimulateMatch('loss')}>
                 Simulate Loss
               </button>
-              <button
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => onSimulateMatch('levelup')}
-              >
+              <button type="button" className="btn btn-secondary btn-sm" onClick={() => onSimulateMatch('levelup')}>
                 Simulate Level Up
               </button>
             </div>
@@ -769,7 +488,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               }}
             >
               <span style={{ fontSize: '0.82rem', color: 'var(--ink-3)' }}>
-                Reset active account ELO, XP &amp; match history
+                Reset ELO, XP &amp; match history on this account
               </span>
               <button
                 type="button"
@@ -779,7 +498,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   onResetAccount();
                 }}
               >
-                <RotateCcw size={14} /> Reset Account
+                <RotateCcw size={14} /> Reset Stats
               </button>
             </div>
           </div>

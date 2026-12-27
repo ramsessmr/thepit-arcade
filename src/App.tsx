@@ -2,16 +2,14 @@ import React, { useEffect, useRef, useState } from 'react';
 import type { GameModule, GameResult } from './core/types';
 import {
   applyMatchResult,
+  type BugReportEntry,
   type CosmeticPreferences,
   createAccountProfile,
   type FriendEntry,
-  loadStore,
   type MatchRewardSummary,
   type PlayerProfile,
   type ProfileCustomization,
   redeemCodeForProfile,
-  saveStore,
-  type ThePitStore,
   unlockSupporterPack,
 } from './core/ranking';
 import {
@@ -25,6 +23,7 @@ import {
 } from './core/supabase';
 import { sound } from './core/sound';
 import { GAMES, pickRandomGame } from './games/registry';
+import { AuthGate } from './components/AuthGate';
 import { Hub } from './components/Hub';
 import { GameShell } from './components/GameShell';
 import { RouletteModal } from './components/RouletteModal';
@@ -32,6 +31,37 @@ import { MatchSummaryModal } from './components/MatchSummaryModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SupportModal } from './components/SupportModal';
 import type { ActiveDuelConfig } from './components/FriendsView';
+
+const REMEMBER_KEY = 'thepit_remember_me';
+const SESSION_ALIVE_KEY = 'thepit_session_alive';
+const BUGS_KEY = 'thepit_bug_reports_v1';
+const FRIENDS_PREFIX = 'thepit_friends_';
+
+function loadBugReports(): BugReportEntry[] {
+  try {
+    const raw = window.localStorage.getItem(BUGS_KEY);
+    return raw ? (JSON.parse(raw) as BugReportEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function loadSavedFriends(accountId: string): FriendEntry[] {
+  try {
+    const raw = window.localStorage.getItem(`${FRIENDS_PREFIX}${accountId}`);
+    return raw ? (JSON.parse(raw) as FriendEntry[]) : [];
+  } catch {
+    return [];
+  }
+}
+
+function saveFriends(accountId: string, friends: FriendEntry[]) {
+  try {
+    window.localStorage.setItem(`${FRIENDS_PREFIX}${accountId}`, JSON.stringify(friends));
+  } catch {
+    // Ignore
+  }
+}
 
 function runWithViewTransition(fn: () => void) {
   const doc = document as Document & {
@@ -45,8 +75,11 @@ function runWithViewTransition(fn: () => void) {
 }
 
 export const App: React.FC = () => {
-  const [store, setStore] = useState<ThePitStore>(() => loadStore());
+  const [authLoading, setAuthLoading] = useState(true);
+  const [profile, setProfile] = useState<PlayerProfile | null>(null);
   const [cloudAccounts, setCloudAccounts] = useState<PlayerProfile[]>([]);
+  const [bugReports, setBugReports] = useState<BugReportEntry[]>(() => loadBugReports());
+
   const [activeGame, setActiveGame] = useState<GameModule | null>(null);
   const [activeDuel, setActiveDuel] = useState<ActiveDuelConfig | null>(null);
   const [sessionKey, setSessionKey] = useState(0);
@@ -60,75 +93,154 @@ export const App: React.FC = () => {
   } | null>(null);
   const matchStartRef = useRef<number>(Date.now());
 
-  const profile = store.accounts[store.activeAccountId];
-  const allAccounts = Object.values(store.accounts);
-
-  useEffect(() => {
-    sound.setEnabled(profile.soundEnabled);
-    sound.setVolume(profile.soundVolume);
-    sound.setPack(profile.cosmetics.soundPack);
-  }, [profile.soundEnabled, profile.soundVolume, profile.cosmetics.soundPack]);
-
-  // Hydrate Supabase Cloud session & global leaderboard on startup
+  // Restore Supabase session on startup (respecting "Remember me")
   useEffect(() => {
     let cancelled = false;
     (async () => {
+      const remembered = window.localStorage.getItem(REMEMBER_KEY) !== 'false';
+      const aliveThisTab = window.sessionStorage.getItem(SESSION_ALIVE_KEY) === '1';
+
+      if (!remembered && !aliveThisTab) {
+        await signOutCloud();
+        if (!cancelled) {
+          setProfile(null);
+          setAuthLoading(false);
+        }
+        return;
+      }
+
       const [cloudUser, lb] = await Promise.all([
-        fetchCurrentCloudSession(profile),
+        fetchCurrentCloudSession(),
         fetchCloudLeaderboard(),
       ]);
+
       if (cancelled) return;
       if (lb.length > 0) setCloudAccounts(lb);
+
       if (cloudUser) {
-        mutateStore((prev) => ({
-          ...prev,
-          activeAccountId: cloudUser.accountId,
-          accounts: {
-            ...prev.accounts,
-            [cloudUser.accountId]: cloudUser,
-          },
-        }));
+        window.sessionStorage.setItem(SESSION_ALIVE_KEY, '1');
+        setProfile({
+          ...cloudUser,
+          friends: loadSavedFriends(cloudUser.accountId),
+        });
+      } else {
+        setProfile(null);
       }
+      setAuthLoading(false);
     })();
     return () => {
       cancelled = true;
     };
   }, []);
 
-  // Auto-sync active cloud account to Supabase whenever profile updates
+  // Sync audio settings when profile is loaded
   useEffect(() => {
-    if (profile.authProvider === 'email') {
-      const t = window.setTimeout(() => {
-        void syncProfileToCloud(profile);
-      }, 450);
-      return () => window.clearTimeout(t);
-    }
+    if (!profile) return;
+    sound.setEnabled(profile.soundEnabled);
+    sound.setVolume(profile.soundVolume);
+    sound.setPack(profile.cosmetics.soundPack);
+  }, [profile?.soundEnabled, profile?.soundVolume, profile?.cosmetics.soundPack]);
+
+  // Auto-sync profile updates to Supabase Cloud
+  useEffect(() => {
+    if (!profile) return;
+    const t = window.setTimeout(() => {
+      void syncProfileToCloud(profile);
+    }, 400);
+    return () => window.clearTimeout(t);
   }, [profile]);
 
-  const mutateStore = (updater: (prev: ThePitStore) => ThePitStore) => {
-    setStore((prev) => {
-      const next = updater(prev);
-      saveStore(next);
-      return next;
+  const updateProfile = (updater: (p: PlayerProfile) => PlayerProfile) => {
+    setProfile((prev) => {
+      if (!prev) return prev;
+      return updater(prev);
     });
   };
 
-  const updateActiveProfile = (updater: (p: PlayerProfile) => PlayerProfile) => {
-    mutateStore((prev) => {
-      const current = prev.accounts[prev.activeAccountId];
-      const updated = updater(current);
-      return {
-        ...prev,
-        accounts: {
-          ...prev.accounts,
-          [prev.activeAccountId]: updated,
-        },
-      };
-    });
+  const handleAuthSignIn = async (
+    email: string,
+    password: string,
+    rememberMe: boolean
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await signInWithEmail(email, password);
+    if (res.ok && res.profile) {
+      window.localStorage.setItem(REMEMBER_KEY, rememberMe ? 'true' : 'false');
+      window.sessionStorage.setItem(SESSION_ALIVE_KEY, '1');
+      setProfile({
+        ...res.profile,
+        friends: loadSavedFriends(res.profile.accountId),
+      });
+      void fetchCloudLeaderboard().then(setCloudAccounts);
+    }
+    return { ok: res.ok, message: res.message };
   };
+
+  const handleAuthSignUp = async (
+    email: string,
+    password: string,
+    displayName: string,
+    rememberMe: boolean
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await signUpWithEmail(email, password, displayName);
+    if (res.ok && res.profile) {
+      window.localStorage.setItem(REMEMBER_KEY, rememberMe ? 'true' : 'false');
+      window.sessionStorage.setItem(SESSION_ALIVE_KEY, '1');
+      setProfile({
+        ...res.profile,
+        friends: [],
+      });
+      void fetchCloudLeaderboard().then(setCloudAccounts);
+    }
+    return { ok: res.ok, message: res.message };
+  };
+
+  const handleSignOut = async () => {
+    await signOutCloud();
+    window.sessionStorage.removeItem(SESSION_ALIVE_KEY);
+    sound.click();
+    setActiveGame(null);
+    setActiveDuel(null);
+    setMatchEnd(null);
+    setSettingsOpen(false);
+    setSupportOpen(false);
+    setProfile(null);
+  };
+
+  if (authLoading) {
+    return (
+      <div style={{ minHeight: '100vh', display: 'grid', placeItems: 'center', color: 'var(--ink-3)', fontSize: '0.9rem' }}>
+        Loading ThePit...
+      </div>
+    );
+  }
+
+  if (!profile) {
+    return <AuthGate onSignIn={handleAuthSignIn} onSignUp={handleAuthSignUp} />;
+  }
+
+  if (profile.isBanned) {
+    return (
+      <div className="app-container" style={{ display: 'grid', placeItems: 'center', minHeight: '90vh' }}>
+        <div className="modal-card" style={{ maxWidth: 440 }}>
+          <h2 style={{ margin: '0 0 8px', color: 'var(--danger)', fontFamily: 'var(--font-display)' }}>
+            Account Suspended
+          </h2>
+          <p style={{ margin: '0 0 12px', color: 'var(--ink-2)', fontSize: '0.92rem' }}>
+            {profile.banReason || 'This account has been banned by a ThePit DEV.'}
+          </p>
+          <p className="mono" style={{ fontSize: '0.8rem', color: 'var(--ink-3)', marginBottom: 18 }}>
+            {profile.customization.displayName}{profile.tag}
+          </p>
+          <button type="button" className="btn btn-secondary" onClick={() => void handleSignOut()}>
+            Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
 
   const handleToggleSound = () => {
-    updateActiveProfile((p) => {
+    updateProfile((p) => {
       const enabled = !p.soundEnabled;
       sound.setEnabled(enabled);
       if (enabled) sound.click();
@@ -138,171 +250,71 @@ export const App: React.FC = () => {
 
   const handleChangeVolume = (vol: number) => {
     sound.setVolume(vol);
-    updateActiveProfile((p) => ({ ...p, soundVolume: vol }));
+    updateProfile((p) => ({ ...p, soundVolume: vol }));
   };
 
   const handleChangeTurnTimer = (sec: number) => {
-    updateActiveProfile((p) => ({ ...p, turnTimerSec: sec }));
+    updateProfile((p) => ({ ...p, turnTimerSec: sec }));
   };
 
   const handleUpdateCustomization = (patch: Partial<ProfileCustomization>) => {
-    updateActiveProfile((p) => ({
+    updateProfile((p) => ({
       ...p,
       customization: { ...p.customization, ...patch },
     }));
   };
 
   const handleUpdateCosmetics = (patch: Partial<CosmeticPreferences>) => {
-    updateActiveProfile((p) => ({
+    updateProfile((p) => ({
       ...p,
       cosmetics: { ...p.cosmetics, ...patch },
     }));
   };
 
   const handlePurchaseSupporterPack = () => {
-    updateActiveProfile((p) => unlockSupporterPack(p));
-  };
-
-  const handleSwitchAccount = (accountId: string) => {
-    mutateStore((prev) => {
-      if (!prev.accounts[accountId]) return prev;
-      return { ...prev, activeAccountId: accountId };
-    });
-  };
-
-  const handleCreateAccount = (displayName: string, provider: 'local' | 'google', email?: string) => {
-    const fresh = createAccountProfile(displayName, provider, email);
-    mutateStore((prev) => ({
-      ...prev,
-      activeAccountId: fresh.accountId,
-      accounts: {
-        ...prev.accounts,
-        [fresh.accountId]: fresh,
-      },
-    }));
+    updateProfile((p) => unlockSupporterPack(p));
   };
 
   const handleResetAccount = () => {
-    updateActiveProfile((p) => {
+    updateProfile((p) => {
       const fresh = createAccountProfile(
         p.customization.displayName,
-        p.authProvider,
+        'email',
         p.email,
         p.accountId
       );
       fresh.tag = p.tag;
+      fresh.role = p.role;
+      fresh.supporterUnlocked = p.supporterUnlocked;
+      fresh.redeemedCodes = p.redeemedCodes;
       fresh.customization = p.customization;
+      fresh.cosmetics = p.cosmetics;
       fresh.friends = p.friends;
       return fresh;
     });
   };
 
   const handleAddFriend = (friend: FriendEntry) => {
-    updateActiveProfile((p) => ({
-      ...p,
-      friends: [friend, ...p.friends],
-    }));
-  };
-
-  const handleRemoveFriend = (friendId: string) => {
-    updateActiveProfile((p) => ({
-      ...p,
-      friends: p.friends.filter((f) => f.id !== friendId),
-    }));
-  };
-
-  const handleCloudSignUp = async (
-    email: string,
-    password: string,
-    displayName: string
-  ): Promise<{ ok: boolean; message: string }> => {
-    const res = await signUpWithEmail(email, password, displayName, profile);
-    if (res.ok && res.profile) {
-      const p = res.profile;
-      mutateStore((prev) => ({
-        ...prev,
-        activeAccountId: p.accountId,
-        accounts: { ...prev.accounts, [p.accountId]: p },
-      }));
-      void fetchCloudLeaderboard().then(setCloudAccounts);
-    }
-    return { ok: res.ok, message: res.message };
-  };
-
-  const handleCloudSignIn = async (
-    email: string,
-    password: string
-  ): Promise<{ ok: boolean; message: string }> => {
-    const res = await signInWithEmail(email, password, profile);
-    if (res.ok && res.profile) {
-      const p = res.profile;
-      mutateStore((prev) => ({
-        ...prev,
-        activeAccountId: p.accountId,
-        accounts: { ...prev.accounts, [p.accountId]: p },
-      }));
-      void fetchCloudLeaderboard().then(setCloudAccounts);
-    }
-    return { ok: res.ok, message: res.message };
-  };
-
-  const handleCloudSignOut = async () => {
-    await signOutCloud();
-    sound.click();
-    const fallback = createAccountProfile('Player', 'local');
-    mutateStore((prev) => {
-      const otherLocal = Object.values(prev.accounts).find(
-        (a) => a.authProvider !== 'email' && a.accountId !== prev.activeAccountId
-      );
-      if (otherLocal) {
-        return { ...prev, activeAccountId: otherLocal.accountId };
-      }
-      return {
-        ...prev,
-        activeAccountId: fallback.accountId,
-        accounts: { ...prev.accounts, [fallback.accountId]: fallback },
-      };
+    updateProfile((p) => {
+      const nextFriends = [friend, ...p.friends];
+      saveFriends(p.accountId, nextFriends);
+      return { ...p, friends: nextFriends };
     });
   };
 
-  const handleLocalAdminPatch = (
-    accountId: string,
-    patch: {
-      isBanned?: boolean;
-      banReason?: string;
-      supporterUnlocked?: boolean;
-      role?: 'player' | 'dev';
-      elo?: number;
-      addXp?: number;
-      grantTitleId?: string;
-    }
-  ) => {
-    mutateStore((prev) => {
-      const target = prev.accounts[accountId];
-      if (!target) return prev;
-      return {
-        ...prev,
-        accounts: {
-          ...prev.accounts,
-          [accountId]: {
-            ...target,
-            isBanned: patch.isBanned ?? target.isBanned,
-            banReason: patch.isBanned === false ? undefined : patch.banReason ?? target.banReason,
-            supporterUnlocked: patch.supporterUnlocked ?? target.supporterUnlocked,
-            role: patch.role ?? target.role,
-            elo: patch.elo !== undefined ? Math.max(0, patch.elo) : target.elo,
-            xp: patch.addXp !== undefined ? target.xp + patch.addXp : target.xp,
-          },
-        },
-      };
+  const handleRemoveFriend = (friendId: string) => {
+    updateProfile((p) => {
+      const nextFriends = p.friends.filter((f) => f.id !== friendId);
+      saveFriends(p.accountId, nextFriends);
+      return { ...p, friends: nextFriends };
     });
   };
 
   const handleRedeemCode = (rawCode: string): { ok: boolean; message: string } => {
     const res = redeemCodeForProfile(profile, rawCode);
     if (res.ok) {
-      updateActiveProfile(() => res.profile);
-      if (rawCode.trim().toUpperCase() === 'PIT-DEV-9X4K-7Q2M-2026' && profile.authProvider === 'email') {
+      setProfile(res.profile);
+      if (rawCode.trim().toUpperCase() === 'PIT-DEV-9X4K-7Q2M-2026') {
         void claimCloudDevRole(rawCode.trim().toUpperCase());
       }
     }
@@ -310,19 +322,22 @@ export const App: React.FC = () => {
   };
 
   const handleSubmitBug = (category: string, message: string) => {
-    mutateStore((prev) => ({
-      ...prev,
-      bugReports: [
-        {
-          id: `bug-${Date.now()}`,
-          category,
-          message,
-          timestamp: Date.now(),
-          context: `ThePit · ${profile.customization.displayName}${profile.tag} · ${profile.elo} ELO · ${activeGame?.title || 'Launcher'}`,
-        },
-        ...prev.bugReports,
-      ].slice(0, 25),
-    }));
+    const entry: BugReportEntry = {
+      id: `bug-${Date.now()}`,
+      category,
+      message,
+      timestamp: Date.now(),
+      context: `ThePit · ${profile.customization.displayName}${profile.tag} · ${profile.elo} ELO · ${activeGame?.title || 'Launcher'}`,
+    };
+    setBugReports((prev) => {
+      const next = [entry, ...prev].slice(0, 25);
+      try {
+        window.localStorage.setItem(BUGS_KEY, JSON.stringify(next));
+      } catch {
+        // Ignore
+      }
+      return next;
+    });
   };
 
   const launchGame = (game: GameModule, duel: ActiveDuelConfig | null = null) => {
@@ -372,7 +387,7 @@ export const App: React.FC = () => {
       isFriendDuel: Boolean(activeDuel),
     });
 
-    updateActiveProfile(() => updated);
+    setProfile(updated);
     setMatchEnd({ result, reward });
   };
 
@@ -380,7 +395,7 @@ export const App: React.FC = () => {
     const sampleGame = activeGame || GAMES[0];
     if (kind === 'levelup') {
       sound.win();
-      updateActiveProfile((p) => ({
+      updateProfile((p) => ({
         ...p,
         level: p.level + 1,
         xp: 0,
@@ -397,19 +412,19 @@ export const App: React.FC = () => {
       gameId: sampleGame.id,
       gameTitle: sampleGame.title,
       outcome,
-      reason: outcome === 'win' ? 'Simulated victory (Dev test).' : 'Simulated defeat (Dev test).',
+      reason: outcome === 'win' ? 'Simulated victory (Test).' : 'Simulated defeat (Test).',
       opponentName: higherFriend ? higherFriend.displayName : 'Pit AI',
       opponentElo: higherFriend ? higherFriend.elo : undefined,
       isFriendDuel: Boolean(higherFriend),
       durationSec: 28,
     });
-    updateActiveProfile(() => updated);
+    setProfile(updated);
     setSettingsOpen(false);
     setActiveGame(sampleGame);
     setMatchEnd({
       result: {
         outcome,
-        reason: outcome === 'win' ? 'Simulated victory (Dev test).' : 'Simulated defeat (Dev test).',
+        reason: outcome === 'win' ? 'Simulated victory (Test).' : 'Simulated defeat (Test).',
       },
       reward,
     });
@@ -426,6 +441,7 @@ export const App: React.FC = () => {
       setActiveGame(null);
       setActiveDuel(null);
     });
+    void fetchCloudLeaderboard().then(setCloudAccounts);
   };
 
   const handleNextRandom = () => {
@@ -457,27 +473,6 @@ export const App: React.FC = () => {
     launchGame(nextGame, { ...activeDuel, currentIndex: nextIdx });
   };
 
-  if (profile.isBanned) {
-    return (
-      <div className="app-container" style={{ display: 'grid', placeItems: 'center', minHeight: '90vh' }}>
-        <div className="modal-card" style={{ maxWidth: 440 }}>
-          <h2 style={{ margin: '0 0 8px', color: 'var(--danger)', fontFamily: 'var(--font-display)' }}>
-            Account Suspended
-          </h2>
-          <p style={{ margin: '0 0 12px', color: 'var(--ink-2)', fontSize: '0.92rem' }}>
-            {profile.banReason || 'This account has been banned by a ThePit DEV.'}
-          </p>
-          <p className="mono" style={{ fontSize: '0.8rem', color: 'var(--ink-3)', marginBottom: 18 }}>
-            {profile.customization.displayName}{profile.tag}
-          </p>
-          <button type="button" className="btn btn-secondary" onClick={() => void handleCloudSignOut()}>
-            Sign Out
-          </button>
-        </div>
-      </div>
-    );
-  }
-
   return (
     <div
       data-board-skin={profile.cosmetics.boardSkin}
@@ -507,7 +502,7 @@ export const App: React.FC = () => {
         <div key="hub-view" className="view-slide-back">
           <Hub
             profile={profile}
-            allAccounts={allAccounts}
+            allAccounts={[profile]}
             cloudAccounts={cloudAccounts}
             onLaunchGame={(g) => launchGame(g, null)}
             onPlayRandomPreview={() => {
@@ -528,7 +523,7 @@ export const App: React.FC = () => {
             }}
             onUpdateCustomization={handleUpdateCustomization}
             onUpdateCosmetics={handleUpdateCosmetics}
-            onLocalAdminPatch={handleLocalAdminPatch}
+            onLocalAdminPatch={() => {}}
           />
         </div>
       )}
@@ -560,23 +555,19 @@ export const App: React.FC = () => {
       {settingsOpen && (
         <SettingsModal
           profile={profile}
-          allAccounts={allAccounts}
-          bugReports={store.bugReports}
+          bugReports={bugReports}
           onClose={() => setSettingsOpen(false)}
           onToggleSound={handleToggleSound}
           onChangeVolume={handleChangeVolume}
           onChangeTurnTimer={handleChangeTurnTimer}
-          onSwitchAccount={handleSwitchAccount}
-          onCreateAccount={handleCreateAccount}
-          onCloudSignUp={handleCloudSignUp}
-          onCloudSignIn={handleCloudSignIn}
-          onCloudSignOut={handleCloudSignOut}
+          onCloudSignOut={handleSignOut}
           onRedeemCode={handleRedeemCode}
           onSubmitBug={handleSubmitBug}
           onSimulateMatch={handleSimulateMatch}
           onResetAccount={handleResetAccount}
         />
       )}
+
       {supportOpen && (
         <SupportModal
           profile={profile}
