@@ -14,6 +14,15 @@ import {
   type ThePitStore,
   unlockSupporterPack,
 } from './core/ranking';
+import {
+  claimCloudDevRole,
+  fetchCloudLeaderboard,
+  fetchCurrentCloudSession,
+  signInWithEmail,
+  signOutCloud,
+  signUpWithEmail,
+  syncProfileToCloud,
+} from './core/supabase';
 import { sound } from './core/sound';
 import { GAMES, pickRandomGame } from './games/registry';
 import { Hub } from './components/Hub';
@@ -37,6 +46,7 @@ function runWithViewTransition(fn: () => void) {
 
 export const App: React.FC = () => {
   const [store, setStore] = useState<ThePitStore>(() => loadStore());
+  const [cloudAccounts, setCloudAccounts] = useState<PlayerProfile[]>([]);
   const [activeGame, setActiveGame] = useState<GameModule | null>(null);
   const [activeDuel, setActiveDuel] = useState<ActiveDuelConfig | null>(null);
   const [sessionKey, setSessionKey] = useState(0);
@@ -58,6 +68,42 @@ export const App: React.FC = () => {
     sound.setVolume(profile.soundVolume);
     sound.setPack(profile.cosmetics.soundPack);
   }, [profile.soundEnabled, profile.soundVolume, profile.cosmetics.soundPack]);
+
+  // Hydrate Supabase Cloud session & global leaderboard on startup
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const [cloudUser, lb] = await Promise.all([
+        fetchCurrentCloudSession(profile),
+        fetchCloudLeaderboard(),
+      ]);
+      if (cancelled) return;
+      if (lb.length > 0) setCloudAccounts(lb);
+      if (cloudUser) {
+        mutateStore((prev) => ({
+          ...prev,
+          activeAccountId: cloudUser.accountId,
+          accounts: {
+            ...prev.accounts,
+            [cloudUser.accountId]: cloudUser,
+          },
+        }));
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, []);
+
+  // Auto-sync active cloud account to Supabase whenever profile updates
+  useEffect(() => {
+    if (profile.authProvider === 'email') {
+      const t = window.setTimeout(() => {
+        void syncProfileToCloud(profile);
+      }, 450);
+      return () => window.clearTimeout(t);
+    }
+  }, [profile]);
 
   const mutateStore = (updater: (prev: ThePitStore) => ThePitStore) => {
     setStore((prev) => {
@@ -165,10 +211,100 @@ export const App: React.FC = () => {
     }));
   };
 
+  const handleCloudSignUp = async (
+    email: string,
+    password: string,
+    displayName: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await signUpWithEmail(email, password, displayName, profile);
+    if (res.ok && res.profile) {
+      const p = res.profile;
+      mutateStore((prev) => ({
+        ...prev,
+        activeAccountId: p.accountId,
+        accounts: { ...prev.accounts, [p.accountId]: p },
+      }));
+      void fetchCloudLeaderboard().then(setCloudAccounts);
+    }
+    return { ok: res.ok, message: res.message };
+  };
+
+  const handleCloudSignIn = async (
+    email: string,
+    password: string
+  ): Promise<{ ok: boolean; message: string }> => {
+    const res = await signInWithEmail(email, password, profile);
+    if (res.ok && res.profile) {
+      const p = res.profile;
+      mutateStore((prev) => ({
+        ...prev,
+        activeAccountId: p.accountId,
+        accounts: { ...prev.accounts, [p.accountId]: p },
+      }));
+      void fetchCloudLeaderboard().then(setCloudAccounts);
+    }
+    return { ok: res.ok, message: res.message };
+  };
+
+  const handleCloudSignOut = async () => {
+    await signOutCloud();
+    sound.click();
+    const fallback = createAccountProfile('Player', 'local');
+    mutateStore((prev) => {
+      const otherLocal = Object.values(prev.accounts).find(
+        (a) => a.authProvider !== 'email' && a.accountId !== prev.activeAccountId
+      );
+      if (otherLocal) {
+        return { ...prev, activeAccountId: otherLocal.accountId };
+      }
+      return {
+        ...prev,
+        activeAccountId: fallback.accountId,
+        accounts: { ...prev.accounts, [fallback.accountId]: fallback },
+      };
+    });
+  };
+
+  const handleLocalAdminPatch = (
+    accountId: string,
+    patch: {
+      isBanned?: boolean;
+      banReason?: string;
+      supporterUnlocked?: boolean;
+      role?: 'player' | 'dev';
+      elo?: number;
+      addXp?: number;
+      grantTitleId?: string;
+    }
+  ) => {
+    mutateStore((prev) => {
+      const target = prev.accounts[accountId];
+      if (!target) return prev;
+      return {
+        ...prev,
+        accounts: {
+          ...prev.accounts,
+          [accountId]: {
+            ...target,
+            isBanned: patch.isBanned ?? target.isBanned,
+            banReason: patch.isBanned === false ? undefined : patch.banReason ?? target.banReason,
+            supporterUnlocked: patch.supporterUnlocked ?? target.supporterUnlocked,
+            role: patch.role ?? target.role,
+            elo: patch.elo !== undefined ? Math.max(0, patch.elo) : target.elo,
+            xp: patch.addXp !== undefined ? target.xp + patch.addXp : target.xp,
+          },
+        },
+      };
+    });
+  };
+
   const handleRedeemCode = (rawCode: string): { ok: boolean; message: string } => {
     const res = redeemCodeForProfile(profile, rawCode);
     if (res.ok) {
       updateActiveProfile(() => res.profile);
+      if (rawCode.trim().toUpperCase() === 'PIT-DEV-9X4K-7Q2M-2026' && profile.authProvider === 'email') {
+        void claimCloudDevRole(rawCode.trim().toUpperCase());
+      }
     }
     return { ok: res.ok, message: res.message };
   };
@@ -321,6 +457,27 @@ export const App: React.FC = () => {
     launchGame(nextGame, { ...activeDuel, currentIndex: nextIdx });
   };
 
+  if (profile.isBanned) {
+    return (
+      <div className="app-container" style={{ display: 'grid', placeItems: 'center', minHeight: '90vh' }}>
+        <div className="modal-card" style={{ maxWidth: 440 }}>
+          <h2 style={{ margin: '0 0 8px', color: 'var(--danger)', fontFamily: 'var(--font-display)' }}>
+            Account Suspended
+          </h2>
+          <p style={{ margin: '0 0 12px', color: 'var(--ink-2)', fontSize: '0.92rem' }}>
+            {profile.banReason || 'This account has been banned by a ThePit DEV.'}
+          </p>
+          <p className="mono" style={{ fontSize: '0.8rem', color: 'var(--ink-3)', marginBottom: 18 }}>
+            {profile.customization.displayName}{profile.tag}
+          </p>
+          <button type="button" className="btn btn-secondary" onClick={() => void handleCloudSignOut()}>
+            Sign Out
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   return (
     <div
       data-board-skin={profile.cosmetics.boardSkin}
@@ -351,6 +508,7 @@ export const App: React.FC = () => {
           <Hub
             profile={profile}
             allAccounts={allAccounts}
+            cloudAccounts={cloudAccounts}
             onLaunchGame={(g) => launchGame(g, null)}
             onPlayRandomPreview={() => {
               sound.click();
@@ -370,6 +528,7 @@ export const App: React.FC = () => {
             }}
             onUpdateCustomization={handleUpdateCustomization}
             onUpdateCosmetics={handleUpdateCosmetics}
+            onLocalAdminPatch={handleLocalAdminPatch}
           />
         </div>
       )}
@@ -409,6 +568,9 @@ export const App: React.FC = () => {
           onChangeTurnTimer={handleChangeTurnTimer}
           onSwitchAccount={handleSwitchAccount}
           onCreateAccount={handleCreateAccount}
+          onCloudSignUp={handleCloudSignUp}
+          onCloudSignIn={handleCloudSignIn}
+          onCloudSignOut={handleCloudSignOut}
           onRedeemCode={handleRedeemCode}
           onSubmitBug={handleSubmitBug}
           onSimulateMatch={handleSimulateMatch}

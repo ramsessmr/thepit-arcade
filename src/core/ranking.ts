@@ -268,9 +268,12 @@ export interface BugReportEntry {
 
 export interface PlayerProfile {
   accountId: string;
-  tag: string; // Random tag of letters, digits & symbols e.g. #7K$9A
-  authProvider: 'local' | 'google';
+  tag: string; // Clean alphanumeric tag e.g. #F88X
+  authProvider: 'local' | 'google' | 'email';
   email?: string;
+  role?: 'player' | 'dev';
+  isBanned?: boolean;
+  banReason?: string;
   elo: number;
   xp: number;
   level: number;
@@ -442,7 +445,7 @@ export function getDefaultCosmetics(): CosmeticPreferences {
 
 export function createAccountProfile(
   displayName: string,
-  authProvider: 'local' | 'google' = 'local',
+  authProvider: 'local' | 'google' | 'email' = 'local',
   email?: string,
   accountId?: string
 ): PlayerProfile {
@@ -451,6 +454,8 @@ export function createAccountProfile(
     tag: generatePlayerTag(),
     authProvider,
     email,
+    role: email?.toLowerCase() === 'razvan.negru@student.unitbv.ro' ? 'dev' : 'player',
+    isBanned: false,
     elo: 1000,
     xp: 0,
     level: 1,
@@ -640,6 +645,10 @@ export function redeemCodeForProfile(
       frameId: found.grantFrameId || profile.customization.frameId,
     },
   };
+
+  if (found.grantTitleId === 'dev') {
+    nextProfile = { ...nextProfile, role: 'dev' };
+  }
 
   if (found.grantSupporterPack) {
     nextProfile = unlockSupporterPack(nextProfile);

@@ -6,6 +6,8 @@ import {
   FlaskConical,
   Gift,
   LogIn,
+  LogOut,
+  Mail,
   Plus,
   RotateCcw,
   Timer,
@@ -15,6 +17,7 @@ import {
   X,
 } from 'lucide-react';
 import { REDEEM_CATALOG, type BugReportEntry, type PlayerProfile } from '../core/ranking';
+import { isCloudEnabled } from '../core/supabase';
 import { sound } from '../core/sound';
 
 type SettingsTab = 'audio' | 'account' | 'redeem' | 'bug' | 'dev';
@@ -29,6 +32,9 @@ interface SettingsModalProps {
   onChangeTurnTimer: (sec: number) => void;
   onSwitchAccount: (accountId: string) => void;
   onCreateAccount: (displayName: string, provider: 'local' | 'google', email?: string) => void;
+  onCloudSignUp: (email: string, password: string, displayName: string) => Promise<{ ok: boolean; message: string }>;
+  onCloudSignIn: (email: string, password: string) => Promise<{ ok: boolean; message: string }>;
+  onCloudSignOut: () => Promise<void>;
   onRedeemCode: (code: string) => { ok: boolean; message: string };
   onSubmitBug: (category: string, message: string) => void;
   onSimulateMatch: (kind: 'win' | 'loss' | 'levelup') => void;
@@ -45,6 +51,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   onChangeTurnTimer,
   onSwitchAccount,
   onCreateAccount,
+  onCloudSignUp,
+  onCloudSignIn,
+  onCloudSignOut,
   onRedeemCode,
   onSubmitBug,
   onSimulateMatch,
@@ -52,6 +61,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
 }) => {
   const [tab, setTab] = useState<SettingsTab>('audio');
   const [copiedTag, setCopiedTag] = useState(false);
+
+  // Cloud Email/Password Auth state
+  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signup');
+  const [authEmail, setAuthEmail] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authDisplayName, setAuthDisplayName] = useState('');
+  const [authBusy, setAuthBusy] = useState(false);
+  const [authFeedback, setAuthFeedback] = useState<{ ok: boolean; message: string } | null>(null);
 
   // Redeem code state
   const [redeemInput, setRedeemInput] = useState('');
@@ -83,6 +100,28 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
     sound.rollSelect();
     onCreateAccount(trimmed, 'local');
     setNewName('');
+  };
+
+  const handleCloudAuthSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!authEmail.trim() || authPassword.length < 6) {
+      setAuthFeedback({ ok: false, message: 'Enter a valid email and a password (min 6 characters).' });
+      return;
+    }
+    setAuthBusy(true);
+    setAuthFeedback(null);
+    const res =
+      authMode === 'signup'
+        ? await onCloudSignUp(authEmail, authPassword, authDisplayName)
+        : await onCloudSignIn(authEmail, authPassword);
+    setAuthBusy(false);
+    setAuthFeedback(res);
+    if (res.ok) {
+      sound.rollSelect();
+      setAuthPassword('');
+    } else {
+      sound.error();
+    }
   };
 
   const handleGoogleSignIn = (e: React.FormEvent) => {
@@ -303,9 +342,19 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   <span className="mono" style={{ color: 'var(--accent)', fontSize: '0.84rem', fontWeight: 700 }}>
                     {profile.tag}
                   </span>
+                  {profile.authProvider === 'email' && (
+                    <span className="tier-chip" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>
+                      Cloud
+                    </span>
+                  )}
                   {profile.authProvider === 'google' && (
                     <span className="tier-chip" style={{ background: 'rgba(96, 165, 250, 0.16)', color: '#60A5FA' }}>
                       Google
+                    </span>
+                  )}
+                  {profile.role === 'dev' && (
+                    <span className="tier-chip" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>
+                      DEV
                     </span>
                   )}
                 </div>
@@ -313,11 +362,102 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
                   {profile.email ? profile.email : 'Local ThePit Account'} · {profile.elo} ELO
                 </div>
               </div>
-              <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTag}>
-                {copiedTag ? <Check size={14} /> : <Copy size={14} />}
-                {copiedTag ? 'Copied Tag' : 'Copy Tag'}
-              </button>
+              <div style={{ display: 'flex', gap: 6 }}>
+                <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTag}>
+                  {copiedTag ? <Check size={14} /> : <Copy size={14} />}
+                  {copiedTag ? 'Copied' : 'Copy Tag'}
+                </button>
+                {profile.authProvider === 'email' && (
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => void onCloudSignOut()}
+                  >
+                    <LogOut size={13} /> Sign Out
+                  </button>
+                )}
+              </div>
             </div>
+
+            {/* Real Cloud Email & Password Auth (Supabase) */}
+            {isCloudEnabled && profile.authProvider !== 'email' && (
+              <form
+                onSubmit={handleCloudAuthSubmit}
+                style={{
+                  padding: 14,
+                  borderRadius: 12,
+                  background: 'var(--surface-subtle)',
+                  border: '1px solid var(--border-strong)',
+                  display: 'flex',
+                  flexDirection: 'column',
+                  gap: 10,
+                }}
+              >
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                  <span style={{ fontWeight: 700, fontSize: '0.88rem', display: 'inline-flex', alignItems: 'center', gap: 6 }}>
+                    <Mail size={14} style={{ color: 'var(--accent)' }} />
+                    {authMode === 'signup' ? 'Create Cloud Account (Email & Password)' : 'Sign In (Email & Password)'}
+                  </span>
+                  <button
+                    type="button"
+                    className="btn btn-ghost btn-sm"
+                    style={{ padding: '4px 8px', fontSize: '0.76rem' }}
+                    onClick={() => {
+                      setAuthMode((m) => (m === 'signup' ? 'signin' : 'signup'));
+                      setAuthFeedback(null);
+                    }}
+                  >
+                    {authMode === 'signup' ? 'Have an account? Sign In' : 'New here? Sign Up'}
+                  </button>
+                </div>
+
+                {authMode === 'signup' && (
+                  <input
+                    type="text"
+                    maxLength={20}
+                    className="text-input"
+                    placeholder="Display Name (e.g. Ramses)"
+                    value={authDisplayName}
+                    onChange={(e) => setAuthDisplayName(e.target.value)}
+                  />
+                )}
+                <input
+                  type="email"
+                  required
+                  className="text-input"
+                  placeholder="Email address"
+                  value={authEmail}
+                  onChange={(e) => setAuthEmail(e.target.value)}
+                />
+                <input
+                  type="password"
+                  required
+                  minLength={6}
+                  className="text-input"
+                  placeholder="Password (min 6 characters)"
+                  value={authPassword}
+                  onChange={(e) => setAuthPassword(e.target.value)}
+                />
+                <button type="submit" className="btn btn-primary btn-sm" disabled={authBusy}>
+                  {authBusy
+                    ? 'Connecting...'
+                    : authMode === 'signup'
+                    ? 'Create Account & Sync to Cloud'
+                    : 'Sign In to ThePit'}
+                </button>
+                {authFeedback && (
+                  <div
+                    style={{
+                      fontSize: '0.8rem',
+                      fontWeight: 600,
+                      color: authFeedback.ok ? 'var(--success)' : 'var(--danger)',
+                    }}
+                  >
+                    {authFeedback.message}
+                  </div>
+                )}
+              </form>
+            )}
 
             {/* Google Sign-In (Preferred) */}
             {!googleOpen ? (

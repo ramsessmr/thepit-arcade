@@ -10,6 +10,7 @@ import {
   LayoutGrid,
   Play,
   Settings,
+  ShieldAlert,
   Trophy,
   User,
   Users,
@@ -37,13 +38,15 @@ import { GAMES, pickRandomGame } from '../games/registry';
 import { LeaderboardView } from './LeaderboardView';
 import { ProfileView } from './ProfileView';
 import { FriendsView, type ActiveDuelConfig } from './FriendsView';
+import { AdminDevPanel } from './AdminDevPanel';
 import { sound } from '../core/sound';
 
-type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile';
+type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile' | 'dev';
 
 interface HubProps {
   profile: PlayerProfile;
   allAccounts: PlayerProfile[];
+  cloudAccounts: PlayerProfile[];
   onLaunchGame: (game: GameModule) => void;
   onPlayRandomPreview: () => void;
   onStartDuel: (duel: ActiveDuelConfig) => void;
@@ -54,6 +57,18 @@ interface HubProps {
   onOpenSupport: () => void;
   onUpdateCustomization: (patch: Partial<ProfileCustomization>) => void;
   onUpdateCosmetics: (patch: Partial<CosmeticPreferences>) => void;
+  onLocalAdminPatch: (
+    accountId: string,
+    patch: {
+      isBanned?: boolean;
+      banReason?: string;
+      supporterUnlocked?: boolean;
+      role?: 'player' | 'dev';
+      elo?: number;
+      addXp?: number;
+      grantTitleId?: string;
+    }
+  ) => void;
 }
 
 const CATEGORIES: Array<'All' | GameCategory> = ['All', 'Strategy', 'Board', 'Card', 'Mini'];
@@ -65,6 +80,7 @@ const REEL_ITEM_STEP = 154; // 144px item + 10px gap
 export const Hub: React.FC<HubProps> = ({
   profile,
   allAccounts,
+  cloudAccounts,
   onLaunchGame,
   onPlayRandomPreview,
   onStartDuel,
@@ -75,6 +91,7 @@ export const Hub: React.FC<HubProps> = ({
   onOpenSupport,
   onUpdateCustomization,
   onUpdateCosmetics,
+  onLocalAdminPatch,
 }) => {
   const [activeTab, setActiveTab] = useState<HubTab>('arcade');
   const [filter, setFilter] = useState<'All' | GameCategory>('All');
@@ -167,10 +184,21 @@ export const Hub: React.FC<HubProps> = ({
       ? `pattern-${profile.customization.bannerPatternId}`
       : '';
 
+  const leaderboardPool = useMemo(() => {
+    const byId = new Map<string, PlayerProfile>();
+    for (const acc of cloudAccounts) byId.set(acc.accountId, acc);
+    for (const acc of allAccounts) byId.set(acc.accountId, acc);
+    byId.set(profile.accountId, profile);
+    return Array.from(byId.values());
+  }, [cloudAccounts, allAccounts, profile]);
+
+  const isDev =
+    profile.role === 'dev' || profile.redeemedCodes.includes('PIT-DEV-9X4K-7Q2M-2026');
+
   const globalRank = useMemo(() => {
-    const top = getGlobalTop100(profile, allAccounts);
+    const top = getGlobalTop100(profile, leaderboardPool);
     return top.find((e) => e.isUser)?.rank ?? 1;
-  }, [profile, allAccounts]);
+  }, [profile, leaderboardPool]);
 
   const visibleGames =
     filter === 'All' ? GAMES : GAMES.filter((g) => g.category === filter);
@@ -231,6 +259,16 @@ export const Hub: React.FC<HubProps> = ({
           >
             <User size={14} /> Profile
           </button>
+          {isDev && (
+            <button
+              type="button"
+              className={`nav-tab ${activeTab === 'dev' ? 'active' : ''}`}
+              style={{ color: activeTab === 'dev' ? 'var(--accent)' : undefined }}
+              onClick={() => setActiveTab('dev')}
+            >
+              <ShieldAlert size={14} /> DEV
+            </button>
+          )}
         </nav>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
@@ -286,16 +324,22 @@ export const Hub: React.FC<HubProps> = ({
         </div>
       </header>
 
-      {activeTab === 'friends' ? (
+      {activeTab === 'dev' && isDev ? (
+        <AdminDevPanel
+          profile={profile}
+          localAccounts={allAccounts}
+          onLocalAdminPatch={onLocalAdminPatch}
+        />
+      ) : activeTab === 'friends' ? (
         <FriendsView
           profile={profile}
-          allAccounts={allAccounts}
+          allAccounts={leaderboardPool}
           onAddFriend={onAddFriend}
           onRemoveFriend={onRemoveFriend}
           onStartDuel={onStartDuel}
         />
       ) : activeTab === 'leaderboards' ? (
-        <LeaderboardView profile={profile} allAccounts={allAccounts} />
+        <LeaderboardView profile={profile} allAccounts={leaderboardPool} />
       ) : activeTab === 'profile' ? (
         <ProfileView
           profile={profile}
