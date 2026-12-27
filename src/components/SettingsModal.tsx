@@ -55,6 +55,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [bugMessage, setBugMessage] = useState('');
   const [bugSent, setBugSent] = useState(false);
 
+  const isDev =
+    profile.role === 'dev' || profile.redeemedCodes.includes('PIT-DEV-9X4K-7Q2M-2026');
+
   const handleCopyTag = () => {
     const full = `${profile.customization.displayName}${profile.tag}`;
     void navigator.clipboard?.writeText(full);
@@ -136,14 +139,16 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           >
             <Bug size={14} /> Bug
           </button>
-          <button
-            type="button"
-            className={`nav-tab ${tab === 'dev' ? 'active' : ''}`}
-            style={{ flex: 1, justifyContent: 'center' }}
-            onClick={() => setTab('dev')}
-          >
-            <FlaskConical size={14} /> Test
-          </button>
+          {isDev && (
+            <button
+              type="button"
+              className={`nav-tab ${tab === 'dev' ? 'active' : ''}`}
+              style={{ flex: 1, justifyContent: 'center' }}
+              onClick={() => setTab('dev')}
+            >
+              <FlaskConical size={14} /> DEV
+            </button>
+          )}
         </div>
 
         {/* TAB 1: AUDIO & TIMER */}
@@ -459,8 +464,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
-        {/* TAB 5: TEST HELPER */}
-        {tab === 'dev' && (
+        {/* TAB 5: DEV TOOLS (DEV ONLY) */}
+        {tab === 'dev' && isDev && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ fontSize: '0.84rem', color: 'var(--ink-2)', lineHeight: 1.5 }}>
               Quickly test rank transitions, quests, badges, and match summary modals.
