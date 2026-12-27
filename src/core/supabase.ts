@@ -101,10 +101,14 @@ export async function signUpWithEmail(
   const cleanEmail = email.trim().toLowerCase();
   const cleanName = displayName.trim() || cleanEmail.split('@')[0] || 'Player';
 
+  const redirectUrl =
+    typeof window !== 'undefined' ? window.location.origin : 'https://thepit-arcade.vercel.app';
+
   const { data, error } = await supabase.auth.signUp({
     email: cleanEmail,
     password,
     options: {
+      emailRedirectTo: redirectUrl,
       data: { display_name: cleanName },
     },
   });
