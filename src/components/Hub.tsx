@@ -1,0 +1,702 @@
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  Award,
+  Check,
+  ChevronLeft,
+  ChevronRight,
+  Copy,
+  Dices,
+  Heart,
+  LayoutGrid,
+  Play,
+  Settings,
+  Trophy,
+  User,
+  Users,
+  Volume2,
+  VolumeX,
+} from 'lucide-react';
+import type { GameCategory, GameModule } from '../core/types';
+import {
+  BADGE_DEFS,
+  type CosmeticPreferences,
+  createEmptyGameStats,
+  type FriendEntry,
+  getFrameById,
+  getNameColorById,
+  getNextRankTier,
+  getRankTier,
+  getTitleById,
+  getXpForLevel,
+  type MatchHistoryEntry,
+  type PlayerProfile,
+  type ProfileCustomization,
+} from '../core/ranking';
+import { getGlobalTop100 } from '../core/leaderboard';
+import { GAMES, pickRandomGame } from '../games/registry';
+import { LeaderboardView } from './LeaderboardView';
+import { ProfileView } from './ProfileView';
+import { FriendsView, type ActiveDuelConfig } from './FriendsView';
+import { sound } from '../core/sound';
+
+type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile';
+
+interface HubProps {
+  profile: PlayerProfile;
+  allAccounts: PlayerProfile[];
+  onLaunchGame: (game: GameModule) => void;
+  onPlayRandomPreview: () => void;
+  onStartDuel: (duel: ActiveDuelConfig) => void;
+  onAddFriend: (friend: FriendEntry) => void;
+  onRemoveFriend: (friendId: string) => void;
+  onToggleSound: () => void;
+  onOpenSettings: () => void;
+  onOpenSupport: () => void;
+  onUpdateCustomization: (patch: Partial<ProfileCustomization>) => void;
+  onUpdateCosmetics: (patch: Partial<CosmeticPreferences>) => void;
+}
+
+const CATEGORIES: Array<'All' | GameCategory> = ['All', 'Strategy', 'Board', 'Card', 'Mini'];
+
+// Build repeated reel strip for smooth horizontal slot-roll animation
+const REEL_COPIES = 5;
+const REEL_ITEM_STEP = 154; // 144px item + 10px gap
+
+export const Hub: React.FC<HubProps> = ({
+  profile,
+  allAccounts,
+  onLaunchGame,
+  onPlayRandomPreview,
+  onStartDuel,
+  onAddFriend,
+  onRemoveFriend,
+  onToggleSound,
+  onOpenSettings,
+  onOpenSupport,
+  onUpdateCustomization,
+  onUpdateCosmetics,
+}) => {
+  const [activeTab, setActiveTab] = useState<HubTab>('arcade');
+  const [filter, setFilter] = useState<'All' | GameCategory>('All');
+  const [reelIndex, setReelIndex] = useState<number>(GAMES.length + 0); // start on Chess centered
+  const [spinning, setSpinning] = useState(false);
+  const [copiedHistoryId, setCopiedHistoryId] = useState<string | null>(null);
+  const reelViewportRef = useRef<HTMLDivElement | null>(null);
+  const poolDockRef = useRef<HTMLDivElement | null>(null);
+  const [viewportWidth, setViewportWidth] = useState(540);
+
+  const scrollPoolDock = (delta: number) => {
+    poolDockRef.current?.scrollBy({ left: delta, behavior: 'smooth' });
+  };
+
+  useEffect(() => {
+    const el = reelViewportRef.current;
+    if (!el) return;
+    const measure = () => setViewportWidth(el.clientWidth);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
+    return () => {
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
+    };
+  }, [activeTab]);
+
+  const reelItems = useMemo(() => {
+    const list: GameModule[] = [];
+    for (let i = 0; i < REEL_COPIES; i++) list.push(...GAMES);
+    return list;
+  }, []);
+
+  const currentReelGame = reelItems[reelIndex % reelItems.length] || GAMES[0];
+
+  const handleSpinReelAndLaunch = (autoLaunch: boolean) => {
+    if (spinning) return;
+    setSpinning(true);
+    const currentBase = reelIndex % GAMES.length;
+    const chosen = pickRandomGame(GAMES[currentBase].id);
+    const chosenIdx = GAMES.findIndex((g) => g.id === chosen.id);
+
+    // Jump to a crisp forward slot 2 cycles ahead so the horizontal reel sweeps smoothly
+    const targetSlot = GAMES.length * 3 + chosenIdx;
+    setReelIndex(targetSlot);
+
+    // Acoustic marimba ticks synced to deceleration
+    [0, 90, 190, 310, 450, 620, 820].forEach((ms, i) => {
+      window.setTimeout(() => sound.rollTick(i), ms);
+    });
+
+    window.setTimeout(() => {
+      sound.rollSelect();
+      setSpinning(false);
+      // Quietly reset reel position to equivalent mid-strip slot after transition
+      if (autoLaunch) {
+        window.setTimeout(() => onLaunchGame(chosen), 260);
+      }
+    }, 1020);
+  };
+
+  // Space keyboard shortcut to spin/launch on Launcher tab
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (activeTab !== 'arcade') return;
+      const tag = (e.target as HTMLElement | null)?.tagName;
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
+      if (e.code === 'Space') {
+        e.preventDefault();
+        handleSpinReelAndLaunch(true);
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [activeTab, spinning, reelIndex]);
+
+  const tier = getRankTier(profile.elo);
+  const nextTier = getNextRankTier(profile.elo);
+  const xpNeeded = getXpForLevel(profile.level);
+  const xpPct = Math.min(100, Math.round((profile.xp / xpNeeded) * 100));
+  const winRate =
+    profile.totalPlayed > 0 ? Math.round((profile.totalWins / profile.totalPlayed) * 100) : 0;
+
+  const frame = getFrameById(profile.customization.frameId);
+  const titleObj = getTitleById(profile.customization.titleId);
+  const nameColor = getNameColorById(profile.customization.nameColorId);
+  const patternClass =
+    profile.customization.bannerPatternId !== 'none'
+      ? `pattern-${profile.customization.bannerPatternId}`
+      : '';
+
+  const globalRank = useMemo(() => {
+    const top = getGlobalTop100(profile, allAccounts);
+    return top.find((e) => e.isUser)?.rank ?? 1;
+  }, [profile, allAccounts]);
+
+  const visibleGames =
+    filter === 'All' ? GAMES : GAMES.filter((g) => g.category === filter);
+
+  const reelTranslateX =
+    viewportWidth / 2 - (reelIndex * REEL_ITEM_STEP + 72);
+
+  const copyHistoryEntry = (entry: MatchHistoryEntry) => {
+    const text = `[ThePit] ${entry.outcome.toUpperCase()} · ${entry.gameTitle} vs ${entry.opponentName} · ${
+      entry.eloDelta >= 0 ? '+' : ''
+    }${entry.eloDelta} ELO (${entry.durationSec}s)`;
+    void navigator.clipboard?.writeText(text);
+    sound.click();
+    setCopiedHistoryId(entry.id);
+    window.setTimeout(() => setCopiedHistoryId(null), 1500);
+  };
+
+  return (
+    <div className="app-container">
+      {/* Floating Top Capsule Bar */}
+      <header className="capsule-bar">
+        <div className="brand">
+          <img
+            src="/thepit-logo.jpg"
+            alt="ThePit Emblem"
+            className="brand-logo-img"
+          />
+          <h1 className="brand-title">ThePit</h1>
+          <span className="brand-sub">1v1 / ELO</span>
+        </div>
+
+        <nav className="nav-tabs" aria-label="Primary navigation">
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'arcade' ? 'active' : ''}`}
+            onClick={() => setActiveTab('arcade')}
+          >
+            <LayoutGrid size={14} /> Launcher
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'friends' ? 'active' : ''}`}
+            onClick={() => setActiveTab('friends')}
+          >
+            <Users size={14} /> Friends
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'leaderboards' ? 'active' : ''}`}
+            onClick={() => setActiveTab('leaderboards')}
+          >
+            <Trophy size={14} /> Top 100
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${activeTab === 'profile' ? 'active' : ''}`}
+            onClick={() => setActiveTab('profile')}
+          >
+            <User size={14} /> Profile
+          </button>
+        </nav>
+
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {/* Compact Rank / ELO + Mini XP Pill */}
+          <button
+            type="button"
+            className="mini-xp-pill"
+            onClick={() => setActiveTab('profile')}
+            title="View profile & rank"
+          >
+            <span style={{ color: tier.color, fontWeight: 700 }}>{tier.badge}</span>
+            <span className="mono" style={{ fontWeight: 700 }}>{profile.elo}</span>
+            <span className="mini-xp-bar" aria-hidden="true">
+              <span className="mini-xp-fill" style={{ width: `${xpPct}%`, display: 'block' }} />
+            </span>
+            <span className="mono" style={{ fontSize: '0.72rem', color: 'var(--ink-3)' }}>
+              Lv.{profile.level}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={onOpenSupport}
+            title="Support ThePit — Cosmetic Supporter Pack (€6.99)"
+            style={{
+              borderColor: profile.supporterUnlocked ? 'rgba(197, 160, 89, 0.5)' : undefined,
+              color: profile.supporterUnlocked ? '#D4AF6A' : undefined,
+            }}
+          >
+            <Heart size={13} /> {profile.supporterUnlocked ? 'Supporter' : 'Support'}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onToggleSound}
+            aria-label={profile.soundEnabled ? 'Mute sound' : 'Unmute sound'}
+            title={profile.soundEnabled ? 'Sound On' : 'Sound Muted'}
+          >
+            {profile.soundEnabled ? <Volume2 size={16} /> : <VolumeX size={16} />}
+          </button>
+
+          <button
+            type="button"
+            className="icon-btn"
+            onClick={onOpenSettings}
+            aria-label="Open Settings"
+            title="Settings (Audio, Google Account, Bug Report)"
+          >
+            <Settings size={16} />
+          </button>
+        </div>
+      </header>
+
+      {activeTab === 'friends' ? (
+        <FriendsView
+          profile={profile}
+          allAccounts={allAccounts}
+          onAddFriend={onAddFriend}
+          onRemoveFriend={onRemoveFriend}
+          onStartDuel={onStartDuel}
+        />
+      ) : activeTab === 'leaderboards' ? (
+        <LeaderboardView profile={profile} allAccounts={allAccounts} />
+      ) : activeTab === 'profile' ? (
+        <ProfileView
+          profile={profile}
+          onUpdateCustomization={onUpdateCustomization}
+          onUpdateCosmetics={onUpdateCosmetics}
+          onOpenSupport={onOpenSupport}
+        />
+      ) : (
+        <>
+          {/* Asymmetric Bento Stage */}
+          <section className="hero-split">
+            {/* Left Primary Launch Box with Horizontal Slot-Roll Reel */}
+            <div className="hero-left">
+              <div className="hero-corner-art" aria-hidden="true">
+                <svg viewBox="0 0 160 148" width="100%" height="100%" fill="none">
+                  <g transform="translate(56, 8) rotate(5)">
+                    <rect x="0" y="0" width="84" height="84" rx="10" fill="#18181F" stroke="#30303B" strokeWidth="1.2" />
+                    <rect x="6" y="6" width="24" height="24" rx="3" fill="#252530" />
+                    <rect x="54" y="6" width="24" height="24" rx="3" fill="#252530" />
+                    <rect x="30" y="30" width="24" height="24" rx="3" fill="#252530" />
+                    <rect x="6" y="54" width="24" height="24" rx="3" fill="#252530" />
+                    <rect x="54" y="54" width="24" height="24" rx="3" fill="#252530" />
+                    <circle cx="42" cy="42" r="7.5" fill="#C6F135" />
+                    <circle cx="66" cy="18" r="6.5" fill="#F5F5F7" />
+                  </g>
+                  <g transform="translate(14, 66) rotate(-10)">
+                    <rect x="0" y="0" width="44" height="60" rx="7" fill="#FAF9F6" stroke="#D4D1C8" strokeWidth="1.2" />
+                    <text x="10" y="24" fill="#DC2626" fontSize="15" fontWeight="800" fontFamily="Plus Jakarta Sans, sans-serif">13</text>
+                    <circle cx="22" cy="42" r="4" fill="#DC2626" />
+                  </g>
+                  <g transform="translate(46, 74) rotate(7)">
+                    <rect x="0" y="0" width="44" height="60" rx="7" fill="#18181F" stroke="#3C3C48" strokeWidth="1.2" />
+                    <text x="12" y="25" fill="#F4F4F6" fontSize="15" fontWeight="800" fontFamily="Plus Jakarta Sans, sans-serif">A♠</text>
+                    <circle cx="22" cy="43" r="3.5" fill="#C6F135" />
+                  </g>
+                </svg>
+              </div>
+
+              <div style={{ position: 'relative', zIndex: 2 }}>
+                <h2 className="hero-headline">
+                  Enter ThePit.
+                  <br />
+                  Prove your rating.
+                </h2>
+                <p className="hero-sub">
+                  {currentReelGame.title} — {currentReelGame.description}
+                </p>
+              </div>
+
+              {/* Horizontal Slot-Roll Reel */}
+              <div ref={reelViewportRef} className="reel-viewport" aria-label="Game pool slot reel">
+                <div className="reel-center-pin" />
+                <div
+                  className="reel-track"
+                  style={{
+                    transform: `translateX(${reelTranslateX}px)`,
+                    transition: spinning
+                      ? 'transform 0.98s cubic-bezier(0.12, 0.85, 0.22, 1)'
+                      : 'transform 0.35s ease',
+                  }}
+                >
+                  {reelItems.map((g, idx) => (
+                    <div
+                      key={`${g.id}-${idx}`}
+                      className={`reel-item ${idx === reelIndex ? 'active' : ''}`}
+                    >
+                      <span style={{ fontSize: '1.2rem' }}>{g.icon}</span>
+                      <div style={{ overflow: 'hidden' }}>
+                        <div style={{ fontSize: '0.8rem', fontWeight: 700, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                          {g.title}
+                        </div>
+                        <div style={{ fontSize: '0.68rem', color: 'var(--ink-3)' }}>{g.category}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </div>
+
+              <div className="hero-cta-row">
+                <button
+                  type="button"
+                  className="btn btn-play-primary"
+                  disabled={spinning}
+                  onClick={() => handleSpinReelAndLaunch(true)}
+                >
+                  <Play size={16} fill="currentColor" /> {spinning ? 'Spinning Pool...' : 'Launch Match'}
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-ghost"
+                  onClick={onPlayRandomPreview}
+                >
+                  <Dices size={15} /> Spin &amp; reroll
+                </button>
+                <span className="kbd-hint" style={{ marginLeft: 'auto' }}>
+                  Space to spin
+                </span>
+              </div>
+            </div>
+
+            {/* Right Compact Side Telemetry Stack */}
+            <div className={`rank-strip-card ${patternClass}`}>
+              <div className="rank-strip-top">
+                <div className="player-identity-row">
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('profile')}
+                    title="Customize profile"
+                    className="avatar-badge"
+                    style={{
+                      overflow: 'hidden',
+                      border: frame.border,
+                      boxShadow: frame.ring,
+                      background: frame.bg,
+                      color: '#F4F4F6',
+                    }}
+                  >
+                    {profile.customization.customAvatarUrl ? (
+                      <img
+                        src={profile.customization.customAvatarUrl}
+                        alt="Avatar"
+                        style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit', display: 'block' }}
+                      />
+                    ) : (
+                      profile.customization.avatar
+                    )}
+                  </button>
+                  <div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
+                      <span style={{ fontWeight: 700, fontSize: '0.98rem', color: nameColor.hex }}>
+                        {profile.customization.displayName.trim() || 'Player'}
+                      </span>
+                      <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--accent)' }}>
+                        {profile.tag}
+                      </span>
+                    </div>
+                    <div
+                      style={{
+                        fontSize: '0.78rem',
+                        color: titleObj.id === 'dev' ? 'var(--accent)' : 'var(--ink-3)',
+                        fontWeight: titleObj.id === 'dev' ? 700 : 500,
+                        marginTop: 2,
+                      }}
+                    >
+                      {titleObj.id === 'dev' ? '[DEV]' : titleObj.label}
+                    </div>
+                    <div style={{ marginTop: 6 }}>
+                      <span className="tier-chip" style={{ background: tier.bg, color: tier.color }}>
+                        {tier.name}
+                      </span>
+                      {nextTier && (
+                        <span style={{ fontSize: '0.74rem', color: 'var(--ink-3)', marginLeft: 8 }} className="tabular">
+                          {Math.max(0, nextTier.minElo - profile.elo)} to {nextTier.name}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                <div style={{ textAlign: 'right' }}>
+                  <div className="elo-display-num">{profile.elo}</div>
+                  <div style={{ fontSize: '0.74rem', color: 'var(--ink-3)', marginTop: 4 }}>
+                    Global ELO · #{globalRank}
+                  </div>
+                </div>
+              </div>
+
+              <div>
+                <div className="xp-bar-header">
+                  <span>Level {profile.level}</span>
+                  <span className="tabular">
+                    {profile.xp} / {xpNeeded} XP
+                  </span>
+                </div>
+                <div className="xp-bar-track">
+                  <div className="xp-bar-fill" style={{ width: `${xpPct}%` }} />
+                </div>
+              </div>
+
+              <div className="rank-metrics-strip">
+                <div className="rank-metric">
+                  <span className="rank-metric-label">Record</span>
+                  <span className="rank-metric-value">
+                    {profile.totalWins}W–{profile.totalLosses}L
+                    {profile.totalDraws > 0 ? `–${profile.totalDraws}D` : ''}
+                  </span>
+                </div>
+                <div className="rank-metric">
+                  <span className="rank-metric-label">Win %</span>
+                  <span className="rank-metric-value">{winRate}%</span>
+                </div>
+                <div className="rank-metric">
+                  <span className="rank-metric-label">Streak</span>
+                  <span
+                    className="rank-metric-value"
+                    style={{
+                      color:
+                        profile.currentStreak > 0
+                          ? 'var(--success)'
+                          : profile.currentStreak < 0
+                          ? 'var(--danger)'
+                          : 'var(--ink)',
+                    }}
+                  >
+                    {profile.currentStreak > 0
+                      ? `${profile.currentStreak}W`
+                      : profile.currentStreak < 0
+                      ? `${Math.abs(profile.currentStreak)}L`
+                      : '—'}
+                  </span>
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-ghost btn-sm"
+                  style={{ padding: '4px 8px', fontSize: '0.8rem' }}
+                  onClick={() => setActiveTab('leaderboards')}
+                >
+                  Top 100 →
+                </button>
+              </div>
+
+              {/* Compact Quests & Badges Strip */}
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 14, display: 'flex', flexDirection: 'column', gap: 8 }}>
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.74rem', color: 'var(--ink-3)', fontWeight: 600 }}>
+                  <span>Daily Quests</span>
+                  <span>
+                    {profile.badges.length}/{BADGE_DEFS.length} Badges
+                  </span>
+                </div>
+                {profile.quests.map((q) => (
+                  <div
+                    key={q.id}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      fontSize: '0.8rem',
+                      color: q.completed ? 'var(--ink-3)' : 'var(--ink-2)',
+                    }}
+                  >
+                    <span style={{ textDecoration: q.completed ? 'line-through' : 'none' }}>
+                      {q.completed ? '✓ ' : ''}
+                      {q.description}
+                    </span>
+                    <span className="mono" style={{ color: q.completed ? 'var(--success)' : 'var(--accent)', fontWeight: 600 }}>
+                      {q.current}/{q.target}
+                    </span>
+                  </div>
+                ))}
+                {profile.badges.length > 0 && (
+                  <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap', marginTop: 4 }}>
+                    {profile.badges.map((id) => {
+                      const def = BADGE_DEFS.find((b) => b.id === id);
+                      if (!def) return null;
+                      return (
+                        <span
+                          key={id}
+                          className="tier-chip"
+                          style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}
+                        >
+                          <Award size={11} /> {def.label}
+                        </span>
+                      );
+                    })}
+                  </div>
+                )}
+              </div>
+            </div>
+          </section>
+
+          {/* Compact Horizontal Snap-Scroll Game Pool Dock */}
+          <section style={{ marginBottom: 36 }}>
+            <div className="section-head">
+              <h2>Game Pool ({visibleGames.length})</h2>
+              <div className="filter-pills">
+                {CATEGORIES.map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`filter-pill ${filter === cat ? 'active' : ''}`}
+                    onClick={() => setFilter(cat)}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="pool-dock-wrap">
+              <button
+                type="button"
+                className="dock-arrow left"
+                aria-label="Scroll game pool left"
+                onClick={() => scrollPoolDock(-300)}
+              >
+                <ChevronLeft size={18} />
+              </button>
+
+              <div ref={poolDockRef} className="pool-dock">
+                {visibleGames.map((game) => {
+                  const stats = profile.gameStats[game.id] || createEmptyGameStats();
+                  const hasPlayed = stats.played > 0;
+                  return (
+                    <button
+                      key={game.id}
+                      type="button"
+                      className="dock-tile"
+                      onClick={() => {
+                        sound.click();
+                        onLaunchGame(game);
+                      }}
+                    >
+                      <div>
+                        <div className="game-tile-top">
+                          <div className="game-mark">{game.icon}</div>
+                          <span className="game-category-label">{game.category}</span>
+                        </div>
+                        <h4 style={{ margin: '12px 0 5px', fontFamily: 'var(--font-display)', fontSize: '1.02rem' }}>
+                          {game.title}
+                        </h4>
+                        <p style={{ margin: 0, fontSize: '0.82rem', color: 'var(--ink-2)', lineHeight: 1.45 }}>
+                          {game.description}
+                        </p>
+                      </div>
+
+                      {hasPlayed && (
+                        <div className="game-tile-footer">
+                          <span>{stats.played} played</span>
+                          <span>
+                            {stats.wins}W–{stats.losses}L
+                          </span>
+                          <span>Best {stats.bestStreak}</span>
+                        </div>
+                      )}
+                    </button>
+                  );
+                })}
+              </div>
+
+              <button
+                type="button"
+                className="dock-arrow right"
+                aria-label="Scroll game pool right"
+                onClick={() => scrollPoolDock(300)}
+              >
+                <ChevronRight size={18} />
+              </button>
+            </div>
+          </section>
+
+          {/* Last 10 Matches with Share Button */}
+          {profile.history.length > 0 && (
+            <section className="editorial-card">
+              <div className="section-head" style={{ marginBottom: 8 }}>
+                <h3>Recent Matches</h3>
+                <span style={{ fontSize: '0.8rem', color: 'var(--ink-3)' }} className="tabular">
+                  Best streak: {profile.bestWinStreak}
+                </span>
+              </div>
+
+              <div className="history-list">
+                {profile.history.slice(0, 10).map((entry) => (
+                  <div key={entry.id} className="history-item">
+                    <div>
+                      <strong>{entry.gameTitle}</strong>
+                      <span style={{ color: 'var(--ink-2)', marginLeft: 8 }}>vs {entry.opponentName}</span>
+                      <span style={{ color: 'var(--ink-3)', marginLeft: 8, fontSize: '0.8rem' }}>
+                        · {entry.durationSec}s
+                      </span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }} className="tabular">
+                      <span
+                        style={{
+                          fontWeight: 700,
+                          color:
+                            entry.outcome === 'win'
+                              ? 'var(--success)'
+                              : entry.outcome === 'loss'
+                              ? 'var(--danger)'
+                              : 'var(--warning)',
+                        }}
+                      >
+                        {entry.eloDelta >= 0 ? `+${entry.eloDelta}` : entry.eloDelta} ELO
+                      </span>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ width: 28, height: 28 }}
+                        title="Copy match summary"
+                        onClick={() => copyHistoryEntry(entry)}
+                      >
+                        {copiedHistoryId === entry.id ? <Check size={12} /> : <Copy size={12} />}
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+        </>
+      )}
+    </div>
+  );
+};
