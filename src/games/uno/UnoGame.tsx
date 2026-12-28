@@ -35,9 +35,12 @@ interface UnoPvpState extends Record<string, unknown> {
   activeColor: UnoColor;
   turnSeat: 0 | 1;
   unoSafe: [boolean, boolean]; // true if player called UNO when at 1 card
+  unoGraceUntil?: [number, number]; // timestamp (ms) until which Catch UNO is locked (3s grace)
   hasDrawnThisTurn: boolean;
   statusMsg: string;
 }
+
+const UNO_CATCH_GRACE_MS = 3000;
 
 const UNO_COLORS: UnoColor[] = ['red', 'yellow', 'green', 'blue'];
 
@@ -494,8 +497,14 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
   const [pendingWildCard, setPendingWildCard] = useState<UnoCard | null>(null);
   const [turnSecLeft, setTurnSecLeft] = useState(15);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const finishedRef = useRef(false);
   const timeoutKeyRef = useRef('');
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 300);
+    return () => window.clearInterval(id);
+  }, []);
 
   const mySeat = pvp.mySeat;
   const oppSeat: 0 | 1 = mySeat === 0 ? 1 : 0;
@@ -586,6 +595,19 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     const nextHands: [UnoCard[], UnoCard[]] =
       actorSeat === 0 ? [actorHand, otherHand] : [otherHand, actorHand];
 
+    const nextGrace: [number, number] = [
+      curState.unoGraceUntil?.[0] ?? 0,
+      curState.unoGraceUntil?.[1] ?? 0,
+    ];
+    if (actorHand.length === 1 && !nextUnoSafe[actorSeat]) {
+      nextGrace[actorSeat] = Date.now() + UNO_CATCH_GRACE_MS;
+    } else if (actorHand.length !== 1) {
+      nextGrace[actorSeat] = 0;
+    }
+    if (otherHand.length !== 1) {
+      nextGrace[otherSeat] = 0;
+    }
+
     void commitState({
       hands: nextHands,
       deck: workingDeck,
@@ -593,6 +615,7 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       activeColor: nextColor,
       turnSeat: nextTurnSeat,
       unoSafe: nextUnoSafe,
+      unoGraceUntil: nextGrace,
       hasDrawnThisTurn: false,
       statusMsg: msg,
     });
@@ -725,7 +748,12 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const myHand = state.hands[mySeat];
   const oppHandCount = state.hands[oppSeat].length;
   const canCallUno = myHand.length === 1 && !state.unoSafe[mySeat];
-  const canCatchOpponent = oppHandCount === 1 && !state.unoSafe[oppSeat];
+  const oppGraceUntil = state.unoGraceUntil?.[oppSeat] ?? 0;
+  const oppInGrace = oppHandCount === 1 && !state.unoSafe[oppSeat] && nowMs < oppGraceUntil;
+  const canCatchOpponent = oppHandCount === 1 && !state.unoSafe[oppSeat] && nowMs >= oppGraceUntil;
+  const myGraceSecLeft = canCallUno && (state.unoGraceUntil?.[mySeat] ?? 0) > nowMs
+    ? Math.ceil(((state.unoGraceUntil?.[mySeat] ?? 0) - nowMs) / 1000)
+    : 0;
   const activeColorMeta = UNO_NEON[state.activeColor];
 
   const handleCardClick = (card: UnoCard) => {
@@ -983,7 +1011,15 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
           onClick={canCatchOpponent ? handleCatchOpponentUno : handleCallUno}
         >
           <span aria-hidden="true">⚠</span>
-          <span>{canCatchOpponent ? 'CATCH +2' : 'UNO!'}</span>
+          <span>
+            {canCatchOpponent
+              ? 'CATCH +2'
+              : oppInGrace
+              ? `CATCH (${Math.ceil((oppGraceUntil - nowMs) / 1000)}s)`
+              : myGraceSecLeft > 0
+              ? `UNO! (${myGraceSecLeft}s)`
+              : 'UNO!'}
+          </span>
         </button>
       </div>
 
@@ -1110,7 +1146,13 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             onClick={canCatchOpponent ? handleCatchOpponentUno : handleCallUno}
           >
             <span aria-hidden="true">⚡</span>{' '}
-            {canCatchOpponent ? 'CATCH UNO (+2)' : 'UNO!'}
+            {canCatchOpponent
+              ? 'CATCH UNO (+2)'
+              : oppInGrace
+              ? `CATCH IN ${Math.ceil((oppGraceUntil - nowMs) / 1000)}s`
+              : myGraceSecLeft > 0
+              ? `CALL UNO! (${myGraceSecLeft}s)`
+              : 'UNO!'}
           </button>
         </div>
       </div>

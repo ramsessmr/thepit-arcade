@@ -180,9 +180,12 @@ interface UnoPartyState extends Record<string, unknown> {
   turnIdx: number;
   direction: 1 | -1;
   unoSafe: boolean[];
+  unoGraceUntil?: number[];
   hasDrawnThisTurn: boolean;
   statusMsg: string;
 }
+
+const PARTY_UNO_GRACE_MS = 3000;
 
 function makeUnoDeck(): UnoCard[] {
   const deck: UnoCard[] = [];
@@ -242,7 +245,13 @@ const UnoPartyView: React.FC<{
 }> = ({ players, myIdx, state, finished, onCommit }) => {
   const [pendingWild, setPendingWild] = useState<UnoCard | null>(null);
   const [unoTurnSec, setUnoTurnSec] = useState(15);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const unoTimeoutRef = useRef('');
+
+  useEffect(() => {
+    const id = window.setInterval(() => setNowMs(Date.now()), 300);
+    return () => window.clearInterval(id);
+  }, []);
   const n = players.length;
   const isMyTurn = state.turnIdx === myIdx && !finished;
   const topCard = state.discardPile[state.discardPile.length - 1];
@@ -292,8 +301,23 @@ const UnoPartyView: React.FC<{
 
   const canCallUno = myHand.length === 1 && !state.unoSafe[myIdx] && !finished;
   const catchableIdx = state.hands.findIndex(
-    (h, idx) => idx !== myIdx && h.length === 1 && !state.unoSafe[idx]
+    (h, idx) =>
+      idx !== myIdx &&
+      h.length === 1 &&
+      !state.unoSafe[idx] &&
+      nowMs >= (state.unoGraceUntil?.[idx] ?? 0)
   );
+  const oppGraceIdx = state.hands.findIndex(
+    (h, idx) =>
+      idx !== myIdx &&
+      h.length === 1 &&
+      !state.unoSafe[idx] &&
+      nowMs < (state.unoGraceUntil?.[idx] ?? 0)
+  );
+  const myGraceSecLeft =
+    canCallUno && (state.unoGraceUntil?.[myIdx] ?? 0) > nowMs
+      ? Math.ceil(((state.unoGraceUntil?.[myIdx] ?? 0) - nowMs) / 1000)
+      : 0;
 
   const playCard = (card: UnoCard, chosenColor?: UnoColor) => {
     const actor = players[myIdx];
@@ -357,6 +381,13 @@ const UnoPartyView: React.FC<{
       msg = `${actor.displayName} hit ${players[victimIdx].displayName} with Wild +4 (${UNO_NEON[nextColor].label})!`;
     }
 
+    const nextGrace = players.map((_, i) => state.unoGraceUntil?.[i] ?? 0);
+    if (nextHands[myIdx].length === 1 && !nextUnoSafe[myIdx]) {
+      nextGrace[myIdx] = Date.now() + PARTY_UNO_GRACE_MS;
+    } else if (nextHands[myIdx].length !== 1) {
+      nextGrace[myIdx] = 0;
+    }
+
     onCommit({
       hands: nextHands,
       deck: workingDeck,
@@ -365,6 +396,7 @@ const UnoPartyView: React.FC<{
       turnIdx: nextTurn,
       direction: nextDir,
       unoSafe: nextUnoSafe,
+      unoGraceUntil: nextGrace,
       hasDrawnThisTurn: false,
       statusMsg: msg,
     });
@@ -634,7 +666,14 @@ const UnoPartyView: React.FC<{
             disabled={!canCallUno && catchableIdx < 0}
             onClick={catchableIdx >= 0 ? handleCatch : handleCallUno}
           >
-            ⚡ {catchableIdx >= 0 ? 'CATCH UNO (+2)' : 'UNO!'}
+            ⚡{' '}
+            {catchableIdx >= 0
+              ? 'CATCH UNO (+2)'
+              : oppGraceIdx >= 0
+              ? `CATCH IN ${Math.ceil(((state.unoGraceUntil?.[oppGraceIdx] ?? 0) - nowMs) / 1000)}s`
+              : myGraceSecLeft > 0
+              ? `CALL UNO! (${myGraceSecLeft}s)`
+              : 'UNO!'}
           </button>
         </div>
       </div>
