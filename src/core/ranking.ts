@@ -94,6 +94,7 @@ export interface CosmeticPreferences {
   connect4Skin?: string;
   checkersSkin?: string;
   othelloSkin?: string;
+  unoSkin?: string;
   victoryEffect?: 'none' | 'snow_burst' | 'gold_confetti' | 'lime_sparks' | 'crimson_flame';
 }
 
@@ -890,7 +891,7 @@ const GAME_ELO_K: Record<string, { k: number; xpWin: number }> = {
   chess: { k: 38, xpWin: 55 },
   checkers: { k: 34, xpWin: 48 },
   othello: { k: 34, xpWin: 48 },
-  rummy: { k: 36, xpWin: 52 },
+  uno: { k: 32, xpWin: 46 },
   blackjack: { k: 32, xpWin: 46 },
   connect4: { k: 26, xpWin: 40 },
   minesweeper: { k: 24, xpWin: 38 },

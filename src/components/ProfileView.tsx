@@ -495,7 +495,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
 
           <div>
             <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
-              Tile Rummy Set
+              UNO Card Style
             </div>
             <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
               {(
@@ -604,6 +604,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
             {(
               [
                 { slot: 'chessSkin', label: 'Chess Piece Skins', category: 'chess' },
+                { slot: 'unoSkin', label: 'UNO Card Skins', category: 'uno' },
                 { slot: 'connect4Skin', label: 'Connect 4 Disc Skins', category: 'connect4' },
                 { slot: 'checkersSkin', label: 'Checkers Piece Skins', category: 'checkers' },
                 { slot: 'othelloSkin', label: 'Othello Disc Skins', category: 'othello' },

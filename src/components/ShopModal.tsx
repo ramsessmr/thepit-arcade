@@ -19,6 +19,7 @@ interface ShopModalProps {
 const CATEGORIES: Array<{ id: ShopCategory; label: string }> = [
   { id: 'all', label: 'All' },
   { id: 'chess', label: 'Chess' },
+  { id: 'uno', label: 'UNO' },
   { id: 'connect4', label: 'Connect 4' },
   { id: 'checkers', label: 'Checkers' },
   { id: 'othello', label: 'Othello' },
@@ -231,7 +232,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({ profile, onClose }) => {
       );
     }
 
-    if (item.category === 'tables') {
+    if (item.category === 'uno' || item.category === 'tables') {
       return (
         <div
           style={{
@@ -246,50 +247,51 @@ export const ShopModal: React.FC<ShopModalProps> = ({ profile, onClose }) => {
         >
           <div
             style={{
-              width: 44,
-              height: 62,
-              borderRadius: 7,
-              background: '#FAF8F3',
-              color: '#111111',
-              fontWeight: 800,
-              fontSize: '0.9rem',
+              width: 46,
+              height: 64,
+              borderRadius: 8,
+              background: item.category === 'uno' ? item.swatchA : '#FAF8F3',
+              color: item.category === 'uno' ? item.swatchB : '#111111',
+              fontWeight: 900,
+              fontSize: '0.95rem',
               display: 'grid',
               placeItems: 'center',
-              border: '1px solid #D4D1C8',
+              border: `1.5px solid ${item.swatchB}`,
             }}
           >
-            A♠
+            {item.category === 'uno' ? '+2' : 'A♠'}
           </div>
           <div
             style={{
-              width: 44,
-              height: 62,
-              borderRadius: 7,
+              width: 46,
+              height: 64,
+              borderRadius: 8,
               background: item.swatchA,
               color: item.swatchB,
-              fontWeight: 800,
+              fontWeight: 900,
               fontSize: '1.1rem',
               display: 'grid',
               placeItems: 'center',
               border: `1.5px solid ${item.swatchB}`,
             }}
           >
-            ✦
+            {item.category === 'uno' ? '⇄' : '✦'}
           </div>
           <div
             style={{
-              width: 38,
-              height: 52,
-              borderRadius: 6,
-              background: '#FAF8F3',
-              color: '#DC2626',
-              fontWeight: 800,
-              fontSize: '0.95rem',
+              width: 46,
+              height: 64,
+              borderRadius: 8,
+              background: 'linear-gradient(135deg, #DC2626, #CA8A04, #16A34A, #2563EB)',
+              color: '#FFFFFF',
+              fontWeight: 900,
+              fontSize: '0.9rem',
               display: 'grid',
               placeItems: 'center',
+              border: `1.5px solid ${item.swatchB}`,
             }}
           >
-            13
+            +4
           </div>
         </div>
       );

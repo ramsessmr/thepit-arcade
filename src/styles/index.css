@@ -1880,6 +1880,21 @@ body {
   will-change: transform, opacity;
 }
 
+/* UNO Card Skins */
+[data-uno-skin='neon_pit'] .uno-card:not(.uno-card-back) {
+  background: #111116 !important;
+  box-shadow: 0 0 14px rgba(198, 241, 53, 0.25);
+}
+
+[data-uno-skin='winter_frost'] .uno-card:not(.uno-card-back) {
+  box-shadow: inset 0 0 14px rgba(224, 242, 254, 0.45), 0 6px 16px rgba(56, 189, 248, 0.28);
+}
+
+[data-uno-skin='royal_gold'] .uno-card:not(.uno-card-back) {
+  border-color: #FACC15 !important;
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.28);
+}
+
 .name-anim-flame {
   background: linear-gradient(90deg, #EF4444, #F97316, #FDE047, #EF4444);
   background-size: 220% 220%;

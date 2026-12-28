@@ -1,6 +1,6 @@
 import type { GameModule } from '../core/types';
 import { chessModule } from './chess/ChessGame';
-import { rummyModule } from './rummy/RummyGame';
+import { unoModule } from './uno/UnoGame';
 import { blackjackModule } from './blackjack/BlackjackGame';
 import { checkersModule } from './checkers/CheckersGame';
 import { othelloModule } from './othello/OthelloGame';
@@ -9,7 +9,7 @@ import { minesweeperModule } from './minesweeper/MinesweeperGame';
 
 export const GAMES: GameModule[] = [
   chessModule,
-  rummyModule,
+  unoModule,
   blackjackModule,
   checkersModule,
   othelloModule,

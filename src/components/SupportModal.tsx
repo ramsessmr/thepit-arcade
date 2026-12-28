@@ -15,16 +15,16 @@ const PACK_SECTIONS = [
     title: 'Board & Table Skins',
     items: [
       'Obsidian Matte (Free default)',
-      'Walnut Salon — warm salon wood for Chess, Checkers, Connect 4 & Rummy',
+      'Walnut Salon — warm salon wood for Chess, Checkers, Connect 4 & UNO',
       'High-Contrast Ink — crisp B&W accessibility finish',
       'Brass & Felt — antique brass & deep club felt matching ThePit medallion',
     ],
   },
   {
-    title: 'Card Decks & Tile Sets',
+    title: 'Card Decks & UNO Sets',
     items: [
       'Blackjack 1v1 card backs: Geometric, Minimalist & Vintage Brass',
-      'Tile Rummy sets: High-Contrast Bold & Editorial Serif ivory tiles',
+      'UNO 1v1 card styles: High-Contrast Bold & Editorial Serif',
     ],
   },
   {

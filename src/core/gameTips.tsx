@@ -20,7 +20,7 @@ export const GAME_QUICK_TIPS: Record<string, GameQuickTip> = {
     ),
   },
   chess: {
-    sentence: 'Checkmate the opponent king or win on the 3+2 blitz clock.',
+    sentence: 'Checkmate the opponent king or win on the strict 3:00 countdown clock.',
     diagram: (
       <svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true">
         <rect x="2" y="2" width="28" height="30" rx="4" fill="#EFECE4" />
@@ -71,21 +71,17 @@ export const GAME_QUICK_TIPS: Record<string, GameQuickTip> = {
       </svg>
     ),
   },
-  rummy: {
-    sentence: 'Arrange 14 tiles into valid runs (3+ same color) or sets (3–4 same number) and Close Board.',
+  uno: {
+    sentence: 'Match the active color or number. In 1v1, Skip, Reverse, +2, and Wild +4 give you another turn — call UNO at 1 card!',
     diagram: (
       <svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true">
-        {[
-          { x: 4, n: '4', c: '#2563EB' },
-          { x: 30, n: '5', c: '#2563EB' },
-          { x: 56, n: '6', c: '#2563EB' },
-          { x: 90, n: '★', c: '#B45309' },
-        ].map((t) => (
-          <g key={t.x}>
-            <rect x={t.x} y="3" width="22" height="28" rx="4" fill="#FAF8F3" stroke="#34D399" strokeWidth="1.2" />
-            <text x={t.x + 7} y="21" fill={t.c} fontSize="12" fontWeight="800">{t.n}</text>
-          </g>
-        ))}
+        <rect x="6" y="3" width="24" height="28" rx="4" fill="#DC2626" stroke="#F87171" />
+        <text x="12" y="21" fill="#FFF" fontSize="11" fontWeight="800">+2</text>
+        <rect x="36" y="3" width="24" height="28" rx="4" fill="#2563EB" stroke="#60A5FA" />
+        <text x="43" y="21" fill="#FFF" fontSize="11" fontWeight="800">⇄</text>
+        <rect x="66" y="3" width="24" height="28" rx="4" fill="#16A34A" stroke="#4ADE80" />
+        <text x="73" y="21" fill="#FFF" fontSize="11" fontWeight="800">7</text>
+        <text x="95" y="21" fill="#FACC15" fontSize="9" fontWeight="800">UNO!</text>
       </svg>
     ),
   },

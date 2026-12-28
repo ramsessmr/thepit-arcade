@@ -84,9 +84,14 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             if (myColor === 'w') {
               void commitState(
                 { ...state, whiteTime: 0 },
-                { winnerSeat: 1, reason: 'White ran out of time on the blitz clock.' }
+                { winnerSeat: 1, reason: 'White ran out of time (3:00 clock).' }
               );
-              finishOnce('loss', 'Time expired on your blitz clock.');
+              finishOnce('loss', 'Time expired on your 3-minute clock.');
+            } else if (pvp.isBot) {
+              void commitState(
+                { ...state, whiteTime: 0 },
+                { winnerSeat: 1, reason: 'Time expired on the 3-minute clock.' }
+              );
             }
             return { ...prev, w: 0 };
           }
@@ -96,9 +101,15 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             if (myColor === 'b') {
               void commitState(
                 { ...state, blackTime: 0 },
-                { winnerSeat: 0, reason: 'Black ran out of time on the blitz clock.' }
+                { winnerSeat: 0, reason: 'Black ran out of time (3:00 clock).' }
               );
-              finishOnce('loss', 'Time expired on your blitz clock.');
+              finishOnce('loss', 'Time expired on your 3-minute clock.');
+            } else if (pvp.isBot) {
+              void commitState(
+                { ...state, blackTime: 0 },
+                { winnerSeat: 0, reason: 'Pit Bot ran out of time (3:00 clock).' }
+              );
+              finishOnce('win', 'Pit Bot ran out of time!');
             }
             return { ...prev, b: 0 };
           }
@@ -145,7 +156,7 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         lastMove: { from: applied.from, to: applied.to },
         moveLog: [...state.moveLog, applied.san],
         whiteTime: localClock.w,
-        blackTime: localClock.b + 2,
+        blackTime: localClock.b,
         drawOfferBy: null,
       };
       if (inst.isGameOver()) {
@@ -178,8 +189,8 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       fen: instance.fen(),
       lastMove: { from: applied.from, to: applied.to },
       moveLog: [...state.moveLog, applied.san],
-      whiteTime: myColor === 'w' ? localClock.w + 2 : localClock.w,
-      blackTime: myColor === 'b' ? localClock.b + 2 : localClock.b,
+      whiteTime: localClock.w,
+      blackTime: localClock.b,
       drawOfferBy: null,
     };
 
@@ -409,7 +420,7 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
           }}
         >
           <div style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: 10 }}>
-            Live 1v1 Move List · 3+2 Blitz
+            Live 1v1 Move List · 3:00 Blitz
           </div>
           <div
             className="mono"
@@ -461,11 +472,11 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 export const chessModule = defineGameModule({
   id: 'chess',
   title: 'Chess Blitz',
-  subtitle: '8×8 Live 1v1 · 3+2 Clock',
+  subtitle: '8×8 Live 1v1 · 3:00 Clock',
   category: 'Strategy',
   icon: '♞',
   accent: '#111111',
   estimatedTime: '2–5 min',
-  description: 'Real-time 1v1 8×8 blitz chess with crisp Staunton pieces and synced 3+2 clocks.',
+  description: 'Real-time 1v1 8×8 blitz chess with crisp Staunton pieces and a strict 3-minute countdown clock.',
   Component: ChessGame,
 });

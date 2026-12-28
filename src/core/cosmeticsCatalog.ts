@@ -1,4 +1,4 @@
-export type ShopCategory = 'all' | 'chess' | 'connect4' | 'checkers' | 'othello' | 'tables' | 'victory';
+export type ShopCategory = 'all' | 'chess' | 'uno' | 'connect4' | 'checkers' | 'othello' | 'tables' | 'victory';
 
 export type VictoryEffectId =
   | 'none'
@@ -10,7 +10,7 @@ export type VictoryEffectId =
 export interface ShopCosmeticItem {
   id: string;
   redeemCode: string;
-  slot: 'chessSkin' | 'connect4Skin' | 'checkersSkin' | 'othelloSkin' | 'boardSkin' | 'victoryEffect';
+  slot: 'chessSkin' | 'unoSkin' | 'connect4Skin' | 'checkersSkin' | 'othelloSkin' | 'boardSkin' | 'victoryEffect';
   slotValue: string;
   category: Exclude<ShopCategory, 'all'>;
   gameLabel: string;
@@ -204,6 +204,53 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
     pieceExampleLabel: 'Aurora Violet vs Pearl Disc',
   },
 
+  // UNO Card Skins
+  {
+    id: 'shop-uno-neon-pit',
+    redeemCode: 'PIT-SHOP-UNO-NEON',
+    slot: 'unoSkin',
+    slotValue: 'neon_pit',
+    category: 'uno',
+    gameLabel: 'UNO 1v1',
+    name: 'Neon Pit Obsidian',
+    description: 'Sleek matte-black UNO cards with glowing neon color borders.',
+    swatchA: '#111116',
+    swatchB: '#C6F135',
+    boardDark: '#121318',
+    icon: '🎴',
+    pieceExampleLabel: 'Obsidian +2 Neon Card',
+  },
+  {
+    id: 'shop-uno-winter-frost',
+    redeemCode: 'PIT-SHOP-UNO-FROST',
+    slot: 'unoSkin',
+    slotValue: 'winter_frost',
+    category: 'uno',
+    gameLabel: 'UNO 1v1',
+    name: 'Winter Frost Deck',
+    description: 'Icy frosted translucent UNO cards with crisp snowflake accents.',
+    swatchA: '#38BDF8',
+    swatchB: '#E0F2FE',
+    boardDark: '#0F1B26',
+    icon: '❄️',
+    pieceExampleLabel: 'Frosted Wild +4 Card',
+  },
+  {
+    id: 'shop-uno-royal-gold',
+    redeemCode: 'PIT-SHOP-UNO-GOLD',
+    slot: 'unoSkin',
+    slotValue: 'royal_gold',
+    category: 'uno',
+    gameLabel: 'UNO 1v1',
+    name: 'Royal Gold Foil',
+    description: 'Luxury minimalist black & gold foil UNO action cards.',
+    swatchA: '#18181B',
+    swatchB: '#FACC15',
+    boardDark: '#1A1710',
+    icon: '★',
+    pieceExampleLabel: 'Gold Foil Reverse Card',
+  },
+
   // Table Skins
   {
     id: 'shop-table-winter-lodge',
@@ -211,7 +258,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
     slot: 'boardSkin',
     slotValue: 'brass',
     category: 'tables',
-    gameLabel: 'Blackjack & Rummy',
+    gameLabel: 'Blackjack & UNO',
     name: 'Winter Lodge Pine Felt',
     description: 'Deep evergreen wool felt with subtle frost-gold trim.',
     swatchA: '#14532D',
@@ -226,13 +273,13 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
     slot: 'boardSkin',
     slotValue: 'walnut',
     category: 'tables',
-    gameLabel: 'Blackjack & Rummy',
+    gameLabel: 'Blackjack & UNO',
     name: 'Midnight Velvet & Silver',
     description: 'Dark indigo club surface with crisp silver card backs.',
     swatchA: '#1E1B4B',
     swatchB: '#CBD5E1',
     boardDark: '#15142E',
-    icon: '🀄',
+    icon: '🎴',
     pieceExampleLabel: 'Midnight Velvet + Silver Back',
   },
 

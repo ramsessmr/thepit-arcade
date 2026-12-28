@@ -690,6 +690,7 @@ export const App: React.FC = () => {
       data-board-skin={profile.cosmetics.boardSkin}
       data-card-deck={profile.cosmetics.cardDeck}
       data-tile-set={profile.cosmetics.tileSet}
+      data-uno-skin={profile.cosmetics.unoSkin || 'classic'}
     >
       {activeGame && activePvp ? (
         <div key={`game-${activeGame.id}-${sessionKey}`} className="view-slide-in">
