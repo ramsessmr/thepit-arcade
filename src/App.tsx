@@ -951,6 +951,43 @@ export const App: React.FC = () => {
     });
   };
 
+  const handleDismissPendingLeave = () => {
+    if (!pendingLeave) return;
+    sound.click();
+    const sess = pendingLeave.session;
+    setPendingLeave(null);
+    clearActiveMatchSession(profile.accountId);
+    const gameObj = GAMES.find((g) => g.id === sess.gameId);
+    const pvpCtx = buildPvpContext({
+      roomId: sess.roomId,
+      gameId: sess.gameId,
+      myId: profile.accountId,
+      myName: profile.customization.displayName,
+      opponentId: sess.opponent.id,
+      opponentName: sess.opponent.displayName,
+      opponentTag: sess.opponent.tag,
+      opponentElo: sess.opponent.elo,
+      isBot: sess.isBot,
+    });
+    void reportPvpForfeit(
+      pvpCtx,
+      `${profile.customization.displayName} abandoned the match.`
+    );
+    const { profile: updated } = applyMatchResult(profile, {
+      gameId: sess.gameId,
+      gameTitle: gameObj?.title || sess.gameId,
+      outcome: 'loss',
+      reason: 'Abandoned match (dismissed reconnect).',
+      opponentName: sess.opponent.displayName,
+      opponentElo: sess.opponent.elo,
+      durationSec: Math.max(1, Math.round((Date.now() - sess.startedAt) / 1000)),
+      isDailyMatch: sess.isDaily,
+      isBotMatch: Boolean(sess.isBot),
+      eloPenaltyMultiplier: 1.0,
+    });
+    setProfile(updated);
+  };
+
   const handleOpponentAbandoned = () => {
     if (!activePvp) return;
     handleGameFinish({
@@ -1261,13 +1298,25 @@ export const App: React.FC = () => {
               </strong>
             </div>
           </div>
-          <button
-            type="button"
-            className="btn btn-primary btn-sm"
-            onClick={handleReconnectPendingLeave}
-          >
-            ⚡ Reconnect Now ({pendingLeave.secondsLeft}s)
-          </button>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              onClick={handleReconnectPendingLeave}
+            >
+              ⚡ Reconnect Now ({pendingLeave.secondsLeft}s)
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              onClick={handleDismissPendingLeave}
+              title="Dismiss & forfeit match"
+              aria-label="Dismiss reconnect banner"
+              style={{ width: 32, height: 32, borderColor: 'rgba(248, 113, 113, 0.45)', color: '#FCA5A5' }}
+            >
+              ✕
+            </button>
+          </div>
         </div>
       )}
 
