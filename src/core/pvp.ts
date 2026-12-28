@@ -146,7 +146,7 @@ export async function checkLiveMatchStatus(
   };
 }
 
-const DISCONNECT_AUTO_WIN_SEC = 600; // 10 minutes
+const DISCONNECT_AUTO_WIN_SEC = 15; // 15 seconds
 
 /**
  * Monitors opponent presence inside a live 1v1 match (detects Alt+F4 / tab close / network drop).
@@ -273,7 +273,7 @@ export function useOpponentPresence(
       setSecondsLeft(rem);
       if (rem <= 0 && !abandonedFiredRef.current) {
         abandonedFiredRef.current = true;
-        const reason = `${pvp.opponentName} disconnected for 10 minutes — automatic victory!`;
+        const reason = `${pvp.opponentName} disconnected for 15 seconds — automatic victory!`;
         void reportPvpOpponentAbandoned(pvp, reason);
         onAbandonedRef.current();
       }

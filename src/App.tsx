@@ -955,7 +955,7 @@ export const App: React.FC = () => {
     if (!activePvp) return;
     handleGameFinish({
       outcome: 'win',
-      reason: `${activePvp.opponentName} disconnected for 10 minutes — automatic victory!`,
+      reason: `${activePvp.opponentName} disconnected for 15 seconds — automatic victory!`,
     });
   };
 
