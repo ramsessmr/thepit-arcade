@@ -138,15 +138,20 @@ function countRevealedSafe(grid: MineCell[][]): number {
 }
 
 const NUMBER_COLORS: Record<number, string> = {
-  1: '#60A5FA',
-  2: '#34D399',
-  3: '#F87171',
-  4: '#C084FC',
+  1: '#60B4FF',
+  2: '#52D669',
+  3: '#FF5C70',
+  4: '#A78BFA',
   5: '#FBBF24',
   6: '#2DD4BF',
   7: '#F472B6',
-  8: '#E4E4E7',
+  8: '#F4F4F6',
 };
+
+function formatLed3(n: number): string {
+  const clamped = Math.max(0, Math.min(999, Math.floor(n)));
+  return String(clamped).padStart(3, '0');
+}
 
 const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const { state, ready, remoteFinish, commitState } = usePvpState<MinesweeperPvpState>(pvp, () => ({
@@ -163,7 +168,21 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
   const [flagMode, setFlagMode] = useState(false);
   const [localFlags, setLocalFlags] = useState<Set<string>>(() => new Set());
+  const [elapsedSec, setElapsedSec] = useState(0);
   const finishedRef = useRef(false);
+
+  // Classic round timer (000 -> 999)
+  useEffect(() => {
+    if (!state?.roundActive || !state?.minesGenerated) return;
+    const id = window.setInterval(() => {
+      setElapsedSec((s) => Math.min(999, s + 1));
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [state?.roundActive, state?.minesGenerated, state?.round]);
+
+  useEffect(() => {
+    setElapsedSec(0);
+  }, [state?.round]);
 
   const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
     if (finishedRef.current) return;
@@ -491,181 +510,184 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const oppSafe = countRevealedSafe(oppGrid);
   const myWins = state.scores[mySeat];
   const oppWins = state.scores[oppSeat];
+  const myHitBomb = myGrid.some((row) => row.some((c) => c.revealed && c.hasMine));
+  const faceIcon = !state.roundActive
+    ? myHitBomb
+      ? '😵'
+      : '😎'
+    : iAlreadyMoved
+    ? '⏳'
+    : '🙂';
 
   return (
-    <div className="game-surface">
+    <div className="game-surface ms-arena">
       <div className="game-status-bar">
         <div className="status-pill">
           <span className={`status-dot ${state.roundActive && !iAlreadyMoved ? 'turn-player' : 'turn-ai'}`} />
           <span>{state.banner}</span>
         </div>
-        <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
+        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <span className="elo-pill mono">Move #{state.turnNumber}</span>
           <span className="elo-pill mono">
             Bo3 · You {myWins} – {oppWins} {pvp.opponentName}
           </span>
-          <span className="elo-pill mono">Mines · {MINES - localFlags.size}</span>
-          <button
-            type="button"
-            className={`btn btn-sm ${flagMode ? 'btn-primary' : 'btn-secondary'}`}
-            onClick={() => setFlagMode((m) => !m)}
-          >
-            Flag (F): {flagMode ? 'ON' : 'OFF'}
-          </button>
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(280px, 1fr))',
-          gap: 24,
-          alignItems: 'start',
-        }}
-      >
-        {/* Your 8x8 Board */}
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: '0.86rem', fontWeight: 600 }}>
-            <span>
-              Your 8×8 Board{' '}
-              {iAlreadyMoved && state.roundActive && (
-                <span style={{ color: 'var(--warning)', fontSize: '0.78rem', marginLeft: 6 }}>
-                  (Locked — waiting for {pvp.opponentName})
-                </span>
-              )}
-            </span>
-            <span className="mono" style={{ color: 'var(--success)' }}>
+      <div className="ms-boards-layout">
+        {/* YOUR CLASSIC DARK BEVEL MINESWEEPER BOARD */}
+        <div className="ms-board-col">
+          <div className="ms-bevel-shell">
+            {/* Classic Recessed Header: Mines LED · Smiley · Timer LED */}
+            <div className="ms-bevel-header">
+              <div className="ms-led-box mono" title="Remaining Mines">
+                {formatLed3(MINES - localFlags.size)}
+              </div>
+
+              <div
+                className="ms-face-btn"
+                title={iAlreadyMoved && state.roundActive ? `Waiting for ${pvp.opponentName}...` : 'Minesweeper 1v1'}
+              >
+                {faceIcon}
+              </div>
+
+              <div className="ms-led-box mono" title="Round Timer (seconds)">
+                {formatLed3(elapsedSec)}
+              </div>
+            </div>
+
+            {/* Zero-Gap 8x8 Classic Beveled Grid */}
+            <div
+              className="ms-bevel-grid-frame"
+              style={{ opacity: iAlreadyMoved && state.roundActive ? 0.8 : 1 }}
+            >
+              <div
+                className="ms-grid"
+                style={{
+                  gridTemplateColumns: `repeat(${SIZE}, minmax(0, 1fr))`,
+                  gridTemplateRows: `repeat(${SIZE}, minmax(0, 1fr))`,
+                }}
+              >
+                {myGrid.map((row, r) =>
+                  row.map((cell, c) => {
+                    const isFlagged = localFlags.has(`${r}-${c}`);
+                    const isPendingOpening =
+                      !state.minesGenerated &&
+                      state.firstClicks[mySeat]?.[0] === r &&
+                      state.firstClicks[mySeat]?.[1] === c;
+                    const cls = [
+                      'ms-cell',
+                      'mono',
+                      cell.revealed
+                        ? cell.hasMine
+                          ? 'is-mine'
+                          : 'is-open'
+                        : 'is-closed',
+                      isPendingOpening ? 'is-pending' : '',
+                    ]
+                      .filter(Boolean)
+                      .join(' ');
+                    return (
+                      <button
+                        key={`${r}-${c}`}
+                        type="button"
+                        disabled={!state.roundActive || (iAlreadyMoved && !flagMode)}
+                        onClick={() => handleReveal(r, c)}
+                        onContextMenu={(e) => {
+                          e.preventDefault();
+                          toggleFlag(r, c);
+                        }}
+                        className={cls}
+                        style={{
+                          cursor: iAlreadyMoved && state.roundActive ? 'wait' : 'pointer',
+                          color:
+                            cell.revealed && cell.adjacent > 0
+                              ? NUMBER_COLORS[cell.adjacent] || '#F4F4F6'
+                              : '#F4F4F6',
+                        }}
+                      >
+                        {cell.revealed
+                          ? cell.hasMine
+                            ? '💣'
+                            : cell.adjacent > 0
+                            ? cell.adjacent
+                            : ''
+                          : isFlagged
+                          ? '🚩'
+                          : isPendingOpening
+                          ? '✓'
+                          : ''}
+                      </button>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* Classic Bottom Bar under Your Board */}
+          <div className="ms-toolbar">
+            <button
+              type="button"
+              className={`ms-tool-btn ${flagMode ? 'is-active' : ''}`}
+              onClick={() => setFlagMode((m) => !m)}
+            >
+              🚩 Flag Mode (F): {flagMode ? 'ON' : 'OFF'}
+            </button>
+            <span className="ms-safe-readout mono">
               {mySafe}/{SAFE_TOTAL} safe
             </span>
           </div>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: `repeat(${SIZE}, minmax(0, 1fr))`,
-              gridTemplateRows: `repeat(${SIZE}, minmax(0, 1fr))`,
-              gap: 5,
-              opacity: iAlreadyMoved && state.roundActive ? 0.72 : 1,
-            }}
-          >
-            {myGrid.map((row, r) =>
-              row.map((cell, c) => {
-                const isFlagged = localFlags.has(`${r}-${c}`);
-                const isPendingOpening =
-                  !state.minesGenerated &&
-                  state.firstClicks[mySeat]?.[0] === r &&
-                  state.firstClicks[mySeat]?.[1] === c;
-                return (
-                  <button
-                    key={`${r}-${c}`}
-                    type="button"
-                    disabled={!state.roundActive || (iAlreadyMoved && !flagMode)}
-                    onClick={() => handleReveal(r, c)}
-                    onContextMenu={(e) => {
-                      e.preventDefault();
-                      toggleFlag(r, c);
-                    }}
-                    className="mono"
-                    style={{
-                      aspectRatio: '1 / 1',
-                      borderRadius: 7,
-                      fontSize: '0.96rem',
-                      fontWeight: 700,
-                      display: 'grid',
-                      placeItems: 'center',
-                      cursor: iAlreadyMoved && state.roundActive ? 'wait' : 'pointer',
-                      background: isPendingOpening
-                        ? 'rgba(198, 241, 53, 0.28)'
-                        : cell.revealed
-                        ? cell.hasMine
-                          ? 'rgba(248, 113, 113, 0.32)'
-                          : '#111319'
-                        : '#788096',
-                      border: isPendingOpening
-                        ? '1.5px solid var(--accent)'
-                        : cell.revealed
-                        ? cell.hasMine
-                          ? '1.5px solid #F87171'
-                          : '1px solid #1E212B'
-                        : '1px solid #9AA3BC',
-                      boxShadow: cell.revealed
-                        ? 'inset 0 2px 5px rgba(0, 0, 0, 0.7)'
-                        : 'inset 0 2px 0 rgba(255, 255, 255, 0.28), 0 2px 5px rgba(0, 0, 0, 0.42)',
-                      color:
-                        cell.revealed && cell.adjacent > 0
-                          ? NUMBER_COLORS[cell.adjacent] || '#F4F4F6'
-                          : '#F4F4F6',
-                    }}
-                  >
-                    {cell.revealed
-                      ? cell.hasMine
-                        ? '💣'
-                        : cell.adjacent > 0
-                        ? cell.adjacent
-                        : ''
-                      : isFlagged
-                      ? '🚩'
-                      : isPendingOpening
-                      ? '✓'
-                      : ''}
-                  </button>
-                );
-              })
-            )}
-          </div>
         </div>
 
-        {/* Opponent 8x8 Live Mirror Board */}
-        <div>
-          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: '0.86rem', fontWeight: 600 }}>
-            <span style={{ color: 'var(--ink-2)' }}>{pvp.opponentName} (Same 8×8 Board)</span>
-            <span className="mono" style={{ color: 'var(--warning)' }}>
+        {/* OPPONENT CLASSIC MIRROR BOARD */}
+        <div className="ms-board-col ms-opp-col">
+          <div className="ms-bevel-shell ms-bevel-shell-opp">
+            <div className="ms-bevel-header ms-bevel-header-opp">
+              <span className="ms-opp-title">{pvp.opponentName}</span>
+              <div className="ms-led-box ms-led-box-sm mono">
+                {formatLed3(SAFE_TOTAL - oppSafe)}
+              </div>
+            </div>
+
+            <div className="ms-bevel-grid-frame">
+              <div
+                className="ms-grid"
+                style={{
+                  gridTemplateColumns: `repeat(${SIZE}, minmax(0, 1fr))`,
+                  gridTemplateRows: `repeat(${SIZE}, minmax(0, 1fr))`,
+                }}
+              >
+                {oppGrid.map((row, r) =>
+                  row.map((cell, c) => (
+                    <div
+                      key={`opp-${r}-${c}`}
+                      className={`ms-cell ms-cell-opp mono ${
+                        cell.revealed
+                          ? cell.hasMine
+                            ? 'is-mine'
+                            : 'is-open'
+                          : 'is-closed'
+                      }`}
+                    >
+                      {cell.revealed ? (cell.hasMine ? '💥' : '') : ''}
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="ms-toolbar">
+            <span className="ms-opp-sub">Same 8×8 Board</span>
+            <span className="ms-safe-readout mono" style={{ color: 'var(--warning)' }}>
               {oppSafe}/{SAFE_TOTAL} safe
             </span>
-          </div>
-          <div
-            style={{
-              display: 'grid',
-              gridTemplateColumns: `repeat(${SIZE}, minmax(0, 1fr))`,
-              gridTemplateRows: `repeat(${SIZE}, minmax(0, 1fr))`,
-              gap: 5,
-              opacity: 0.92,
-            }}
-          >
-            {oppGrid.map((row, r) =>
-              row.map((cell, c) => (
-                <div
-                  key={`opp-${r}-${c}`}
-                  className="mono"
-                  style={{
-                    aspectRatio: '1 / 1',
-                    borderRadius: 7,
-                    fontSize: '0.9rem',
-                    fontWeight: 700,
-                    display: 'grid',
-                    placeItems: 'center',
-                    background: cell.revealed
-                      ? cell.hasMine
-                        ? 'rgba(248, 113, 113, 0.28)'
-                        : '#111319'
-                      : '#4C5266',
-                    border: cell.revealed
-                      ? cell.hasMine
-                        ? '1.5px solid #F87171'
-                        : '1px solid #1F222C'
-                      : '1px solid #68708A',
-                    color: '#A1A1AA',
-                  }}
-                >
-                  {cell.revealed ? (cell.hasMine ? '💥' : '✓') : ''}
-                </div>
-              ))
-            )}
           </div>
         </div>
       </div>
 
       {!state.roundActive && myWins < 2 && oppWins < 2 && (
-        <div style={{ marginTop: 20, textAlign: 'center' }}>
+        <div style={{ marginTop: 18, textAlign: 'center' }}>
           <button type="button" className="btn btn-primary" onClick={startNextRound}>
             Start Round {state.round + 1} →
           </button>

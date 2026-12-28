@@ -2702,3 +2702,224 @@ body {
     font-size: 0.78rem;
   }
 }
+
+
+/* =========================================================
+   Minesweeper Classic Dark Bevel Style (ThePit Edition)
+   ========================================================= */
+.ms-arena {
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.ms-boards-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 396px) minmax(0, 320px);
+  gap: 28px;
+  justify-content: center;
+  align-items: start;
+}
+
+.ms-board-col {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+/* Classic 3D Beveled Outer Frame */
+.ms-bevel-shell {
+  background: #434a52;
+  padding: 12px;
+  border-top: 3px solid #6d7782;
+  border-left: 3px solid #6d7782;
+  border-right: 3px solid #22262b;
+  border-bottom: 3px solid #22262b;
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.45);
+}
+
+.ms-bevel-shell-opp {
+  background: #383e45;
+  opacity: 0.94;
+}
+
+/* Classic Sunken Header Bar (Mines LED · Smiley · Timer LED) */
+.ms-bevel-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 8px 10px;
+  margin-bottom: 12px;
+  background: #393f46;
+  border-top: 3px solid #22262b;
+  border-left: 3px solid #22262b;
+  border-right: 3px solid #68727d;
+  border-bottom: 3px solid #68727d;
+}
+
+.ms-bevel-header-opp {
+  padding: 6px 10px;
+}
+
+.ms-opp-title {
+  font-size: 0.84rem;
+  font-weight: 800;
+  color: #e4e4e7;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* Retro Red 7-Segment-Style LED Counter */
+.ms-led-box {
+  background: #0d0e11;
+  color: #ff2a2a;
+  font-size: 1.55rem;
+  font-weight: 900;
+  letter-spacing: 0.12em;
+  line-height: 1;
+  padding: 6px 9px 5px 11px;
+  border-top: 2px solid #1b1e23;
+  border-left: 2px solid #1b1e23;
+  border-right: 2px solid #59626c;
+  border-bottom: 2px solid #59626c;
+  text-shadow: 0 0 8px rgba(255, 42, 42, 0.65);
+  user-select: none;
+}
+
+.ms-led-box-sm {
+  font-size: 1.12rem;
+  padding: 4px 7px 3px 9px;
+}
+
+/* Classic Beveled Smiley Status Square */
+.ms-face-btn {
+  width: 42px;
+  height: 42px;
+  display: grid;
+  place-items: center;
+  font-size: 1.38rem;
+  background: #4c545d;
+  border-top: 3px solid #76808b;
+  border-left: 3px solid #76808b;
+  border-right: 3px solid #25292e;
+  border-bottom: 3px solid #25292e;
+  user-select: none;
+}
+
+/* Sunken Grid Container */
+.ms-bevel-grid-frame {
+  border-top: 3px solid #22262b;
+  border-left: 3px solid #22262b;
+  border-right: 3px solid #6c7682;
+  border-bottom: 3px solid #6c7682;
+  background: #252a30;
+}
+
+.ms-grid {
+  display: grid;
+  gap: 0;
+  width: 100%;
+}
+
+/* Individual Classic Square Cells (Zero Border Radius, Sharp Bevel vs Flat Sunken) */
+.ms-cell {
+  aspect-ratio: 1 / 1;
+  width: 100%;
+  min-width: 0;
+  min-height: 0;
+  padding: 0;
+  border-radius: 0;
+  display: grid;
+  place-items: center;
+  font-size: 1.24rem;
+  font-weight: 900;
+  line-height: 1;
+  user-select: none;
+  box-sizing: border-box;
+}
+
+.ms-cell.is-closed {
+  background: #4e565f;
+  border-top: 3px solid #78838f;
+  border-left: 3px solid #78838f;
+  border-right: 3px solid #2a2f35;
+  border-bottom: 3px solid #2a2f35;
+}
+
+.ms-cell.is-closed:not(:disabled):hover {
+  background: #58616b;
+}
+
+.ms-cell.is-closed:not(:disabled):active {
+  background: #3c434b;
+  border: 1px solid #252a30;
+}
+
+.ms-cell.is-open {
+  background: #333940;
+  border: 1px solid #24292f;
+}
+
+.ms-cell.is-mine {
+  background: #b91c1c;
+  border: 1px solid #7f1d1d;
+}
+
+.ms-cell.is-pending {
+  background: rgba(198, 241, 53, 0.28);
+  border: 2px solid #c6f135;
+}
+
+.ms-cell-opp {
+  font-size: 0.95rem;
+}
+
+/* Bottom Toolbar Under Boards */
+.ms-toolbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.ms-tool-btn {
+  padding: 8px 14px;
+  background: #393f46;
+  border-top: 2px solid #68727d;
+  border-left: 2px solid #68727d;
+  border-right: 2px solid #202429;
+  border-bottom: 2px solid #202429;
+  color: #f4f4f6;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.ms-tool-btn.is-active {
+  background: #c6f135;
+  color: #111318;
+  border-color: #d9ff66 #7a9c12 #7a9c12 #d9ff66;
+}
+
+.ms-safe-readout {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: var(--success);
+}
+
+.ms-opp-sub {
+  font-size: 0.78rem;
+  color: var(--ink-3);
+}
+
+@media (max-width: 780px) {
+  .ms-boards-layout {
+    grid-template-columns: minmax(0, 420px);
+    gap: 20px;
+  }
+
+  .ms-cell {
+    font-size: 1.05rem;
+  }
+}
