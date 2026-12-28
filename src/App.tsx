@@ -40,6 +40,7 @@ import { Hub } from './components/Hub';
 import { GameShell } from './components/GameShell';
 import { RouletteModal } from './components/RouletteModal';
 import { MatchmakingModal } from './components/MatchmakingModal';
+import { MatchBanModal } from './components/MatchBanModal';
 import { DuelLobbyModal } from './components/DuelLobbyModal';
 import { MatchSummaryModal } from './components/MatchSummaryModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -124,6 +125,11 @@ export const App: React.FC = () => {
   const [activeGame, setActiveGame] = useState<GameModule | null>(null);
   const [activePvp, setActivePvp] = useState<PvpContext | null>(null);
   const [activeMatchIsDaily, setActiveMatchIsDaily] = useState(false);
+  const [rematchCount, setRematchCount] = useState(0);
+  const [pendingBanPhase, setPendingBanPhase] = useState<{
+    roomId: string;
+    opponent: MatchmakingOpponent;
+  } | null>(null);
   const [dailyProgress, setDailyProgress] = useState<DailyProgressState>({ completedDates: [], byDate: {} });
   const [activeDuel, setActiveDuel] = useState<ActiveDuelConfig | null>(null);
   const [activeDuelInviteId, setActiveDuelInviteId] = useState<string | null>(null);
@@ -429,7 +435,8 @@ export const App: React.FC = () => {
     duel: ActiveDuelConfig | null = null,
     opponent: MatchmakingOpponent | null = null,
     roomId?: string,
-    isDaily = false
+    isDaily = false,
+    nextRematchCount = 0
   ) => {
     const opp = duel
       ? {
@@ -443,7 +450,7 @@ export const App: React.FC = () => {
     if (!opp) return;
 
     const finalRoom = duel
-      ? `${duel.roomId}-g${duel.currentIndex}`
+      ? `${duel.roomId}-g${duel.currentIndex}${nextRematchCount > 0 ? `-rm${nextRematchCount}` : ''}`
       : roomId || `pit-${Date.now()}`;
 
     const pvpCtx = buildPvpContext({
@@ -461,11 +468,13 @@ export const App: React.FC = () => {
     runWithViewTransition(() => {
       setRouletteMode(null);
       setSearchingGame(null);
+      setPendingBanPhase(null);
       setMatchEnd(null);
       setActiveDuel(duel);
       setMatchedOpponent(opponent);
       setActivePvp(pvpCtx);
       setActiveMatchIsDaily(isDaily);
+      setRematchCount(nextRematchCount);
       setActiveGame(game);
       setLastGameId(game.id);
       setSessionKey((k) => k + 1);
@@ -625,23 +634,23 @@ export const App: React.FC = () => {
     startMatchmaking(next);
   };
 
-  const handlePlayAgain = () => {
-    if (!activeGame) return;
-    sound.click();
-    if (activeDuel) {
-      launchGame(activeGame, { ...activeDuel, playerScore: 0, friendScore: 0, currentIndex: 0 }, null);
-    } else {
-      startMatchmaking(activeGame);
-    }
-  };
-
-  const handleSwapGame = (nextGame: GameModule) => {
-    sound.click();
-    if (activeDuel) {
-      launchGame(nextGame, { ...activeDuel, gamesQueue: [nextGame], currentIndex: 0, playerScore: 0, friendScore: 0 }, null);
-    } else {
-      startMatchmaking(nextGame);
-    }
+  const handleAcceptRematch = () => {
+    if (!activeGame || !activePvp || rematchCount >= 1) return;
+    sound.rollSelect();
+    const opp: MatchmakingOpponent = {
+      id: activePvp.opponentId,
+      displayName: activePvp.opponentName,
+      tag: activePvp.opponentTag,
+      elo: activePvp.opponentElo,
+    };
+    launchGame(
+      activeGame,
+      activeDuel ? { ...activeDuel, playerScore: 0, friendScore: 0, currentIndex: 0 } : null,
+      activeDuel ? null : opp,
+      `${activePvp.roomId}-rm1`,
+      activeMatchIsDaily,
+      rematchCount + 1
+    );
   };
 
   const handleNextBo3Game = () => {
@@ -663,6 +672,7 @@ export const App: React.FC = () => {
         <div key={`game-${activeGame.id}-${sessionKey}`} className="view-slide-in">
           <GameShell
             game={activeGame}
+            roomId={activePvp.roomId}
             profile={profile}
             activeDuel={activeDuel}
             matchedOpponent={matchedOpponent}
@@ -689,7 +699,13 @@ export const App: React.FC = () => {
             cloudAccounts={cloudAccounts}
             dailyProgress={dailyProgress}
             onLaunchGame={(g) => startMatchmaking(g)}
-            onMatchReady={(game, opponent, roomId, isDaily) => launchGame(game, null, opponent, roomId, Boolean(isDaily))}
+            onMatchReady={(game, opponent, roomId, isDaily) => {
+              if (isDaily) {
+                launchGame(game, null, opponent, roomId, true, 0);
+              } else {
+                setPendingBanPhase({ roomId, opponent });
+              }
+            }}
             onStartDuel={handleStartDuel}
             onOpenDuelLobby={(inviteId) => setActiveDuelInviteId(inviteId)}
             onAddFriend={handleAddFriend}
@@ -798,17 +814,29 @@ export const App: React.FC = () => {
         </div>
       )}
 
-      {activeGame && matchEnd && (
+      {pendingBanPhase && (
+        <MatchBanModal
+          roomId={pendingBanPhase.roomId}
+          profile={profile}
+          opponent={pendingBanPhase.opponent}
+          onResolved={(resolvedGame) =>
+            launchGame(resolvedGame, null, pendingBanPhase.opponent, pendingBanPhase.roomId, false, 0)
+          }
+        />
+      )}
+
+      {activeGame && activePvp && matchEnd && (
         <MatchSummaryModal
           profile={profile}
           game={activeGame}
+          roomId={activePvp.roomId}
+          rematchCount={rematchCount}
           result={matchEnd.result}
           reward={matchEnd.reward}
           activeDuel={activeDuel}
           onNextBo3Game={handleNextBo3Game}
           onNextRandom={handleNextRandom}
-          onPlayAgain={handlePlayAgain}
-          onSwapGame={handleSwapGame}
+          onAcceptRematch={handleAcceptRematch}
           onBackToHub={handleBackToHub}
         />
       )}

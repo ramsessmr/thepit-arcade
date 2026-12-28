@@ -1,0 +1,325 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { Ban, Check, Lock, Swords } from 'lucide-react';
+import type { PlayerProfile } from '../core/ranking';
+import type { GameModule } from '../core/types';
+import { GAMES } from '../games/registry';
+import { type MatchmakingOpponent, supabase } from '../core/supabase';
+import { sound } from '../core/sound';
+
+const BAN_SECONDS = 5;
+
+interface MatchBanModalProps {
+  roomId: string;
+  profile: PlayerProfile;
+  opponent: MatchmakingOpponent;
+  onResolved: (game: GameModule) => void;
+}
+
+function hashRoom(str: string): number {
+  let h = 2166136261;
+  for (let i = 0; i < str.length; i++) {
+    h ^= str.charCodeAt(i);
+    h = Math.imul(h, 16777619);
+  }
+  return Math.abs(h);
+}
+
+function pickRemainingGame(roomId: string, ban1: string | null, ban2: string | null): GameModule {
+  const remaining = GAMES.filter((g) => g.id !== ban1 && g.id !== ban2);
+  const pool = remaining.length > 0 ? remaining : GAMES;
+  return pool[hashRoom(roomId) % pool.length];
+}
+
+export const MatchBanModal: React.FC<MatchBanModalProps> = ({
+  roomId,
+  profile,
+  opponent,
+  onResolved,
+}) => {
+  const isP1 = profile.accountId <= opponent.id;
+  const player1Id = isP1 ? profile.accountId : opponent.id;
+  const player2Id = isP1 ? opponent.id : profile.accountId;
+
+  const [secondsLeft, setSecondsLeft] = useState(BAN_SECONDS);
+  const [myBan, setMyBan] = useState<string | null>(null);
+  const [oppBan, setOppBan] = useState<string | null>(null);
+  const [oppLocked, setOppLocked] = useState(false);
+  const [phase, setPhase] = useState<'banning' | 'reveal'>('banning');
+  const [chosenGame, setChosenGame] = useState<GameModule | null>(null);
+
+  const myBanRef = useRef<string | null>(null);
+  const oppBanRef = useRef<string | null>(null);
+  const resolvedRef = useRef(false);
+
+  const finalize = (finalMyBan: string | null, finalOppBan: string | null) => {
+    if (resolvedRef.current) return;
+    resolvedRef.current = true;
+    const b1 = isP1 ? finalMyBan : finalOppBan;
+    const b2 = isP1 ? finalOppBan : finalMyBan;
+    const winner = pickRemainingGame(roomId, b1, b2);
+    setMyBan(finalMyBan);
+    setOppBan(finalOppBan);
+    setChosenGame(winner);
+    setPhase('reveal');
+    sound.rollSelect();
+
+    if (supabase) {
+      void supabase
+        .from('match_bans')
+        .update({ resolved_game_id: winner.id, updated_at: new Date().toISOString() })
+        .eq('room_id', roomId);
+    }
+
+    window.setTimeout(() => {
+      onResolved(winner);
+    }, 2300);
+  };
+
+  useEffect(() => {
+    let active = true;
+
+    // Ensure ban row exists
+    if (supabase && isP1) {
+      void supabase.from('match_bans').upsert(
+        {
+          room_id: roomId,
+          player1_id: player1Id,
+          player2_id: player2Id,
+        },
+        { onConflict: 'room_id' }
+      );
+    }
+
+    const poll = window.setInterval(async () => {
+      if (!supabase || !active || resolvedRef.current) return;
+      const { data } = await supabase
+        .from('match_bans')
+        .select('p1_ban, p2_ban, resolved_game_id')
+        .eq('room_id', roomId)
+        .maybeSingle();
+
+      if (!data || !active) return;
+      const remoteOppBan = (isP1 ? data.p2_ban : data.p1_ban) as string | null;
+      const remoteMyBan = (isP1 ? data.p1_ban : data.p2_ban) as string | null;
+
+      if (remoteOppBan) {
+        oppBanRef.current = remoteOppBan;
+        setOppLocked(true);
+      }
+
+      if ((myBanRef.current || remoteMyBan) && remoteOppBan) {
+        finalize(myBanRef.current || remoteMyBan, remoteOppBan);
+      }
+    }, 650);
+
+    const countdown = window.setInterval(() => {
+      if (!active || resolvedRef.current) return;
+      setSecondsLeft((prev) => {
+        if (prev <= 1) {
+          finalize(myBanRef.current, oppBanRef.current);
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+
+    return () => {
+      active = false;
+      window.clearInterval(poll);
+      window.clearInterval(countdown);
+    };
+  }, [roomId, isP1, player1Id, player2Id]);
+
+  const handleSelectBan = async (gameId: string) => {
+    if (phase !== 'banning' || myBanRef.current) return;
+    sound.click();
+    myBanRef.current = gameId;
+    setMyBan(gameId);
+
+    if (supabase) {
+      await supabase.from('match_bans').upsert(
+        {
+          room_id: roomId,
+          player1_id: player1Id,
+          player2_id: player2Id,
+          ...(isP1 ? { p1_ban: gameId } : { p2_ban: gameId }),
+          updated_at: new Date().toISOString(),
+        },
+        { onConflict: 'room_id' }
+      );
+    }
+
+    if (oppBanRef.current) {
+      finalize(gameId, oppBanRef.current);
+    }
+  };
+
+  const gameById = (id: string | null) => GAMES.find((g) => g.id === id);
+
+  return (
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Blind Game Ban Phase">
+      <div className="modal-card" style={{ maxWidth: 560, textAlign: 'center', padding: 24 }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 8,
+            padding: '5px 12px',
+            borderRadius: 999,
+            background: 'var(--surface-subtle)',
+            border: '1px solid var(--border)',
+            fontSize: '0.78rem',
+            fontWeight: 700,
+            marginBottom: 12,
+          }}
+        >
+          <Swords size={13} style={{ color: 'var(--accent)' }} />
+          <span>
+            vs {opponent.displayName} <span className="mono" style={{ color: 'var(--accent)' }}>{opponent.tag}</span> ({opponent.elo} ELO)
+          </span>
+        </div>
+
+        {phase === 'banning' ? (
+          <>
+            <h3 style={{ margin: '0 0 6px', fontFamily: 'var(--font-display)', fontSize: '1.3rem' }}>
+              Blind Ban — Pick 1 Game to Exclude
+            </h3>
+            <p style={{ margin: '0 0 14px', fontSize: '0.84rem', color: 'var(--ink-2)' }}>
+              Your ban is hidden from your opponent until both lock in or time runs out.
+            </p>
+
+            <div
+              style={{
+                display: 'flex',
+                justifyContent: 'center',
+                alignItems: 'center',
+                gap: 16,
+                marginBottom: 16,
+              }}
+            >
+              <div
+                className="mono"
+                style={{
+                  fontSize: '1.5rem',
+                  fontWeight: 800,
+                  color: secondsLeft <= 2 ? 'var(--danger)' : 'var(--accent)',
+                }}
+              >
+                00:0{secondsLeft}
+              </div>
+              <span
+                style={{
+                  fontSize: '0.78rem',
+                  fontWeight: 600,
+                  color: oppLocked ? 'var(--success)' : 'var(--ink-3)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 5,
+                }}
+              >
+                <Lock size={13} />
+                {oppLocked ? `${opponent.displayName} locked ban` : `${opponent.displayName} choosing...`}
+              </span>
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                gap: 8,
+              }}
+            >
+              {GAMES.map((g) => {
+                const isMine = myBan === g.id;
+                return (
+                  <button
+                    key={g.id}
+                    type="button"
+                    disabled={Boolean(myBan)}
+                    onClick={() => void handleSelectBan(g.id)}
+                    style={{
+                      padding: '12px 8px',
+                      borderRadius: 11,
+                      background: isMine ? 'rgba(248, 113, 113, 0.16)' : 'var(--surface-subtle)',
+                      border: isMine ? '1.5px solid var(--danger)' : '1px solid var(--border)',
+                      display: 'flex',
+                      flexDirection: 'column',
+                      alignItems: 'center',
+                      gap: 4,
+                      opacity: myBan && !isMine ? 0.55 : 1,
+                    }}
+                  >
+                    <span style={{ fontSize: '1.35rem' }}>{g.icon}</span>
+                    <span style={{ fontSize: '0.74rem', fontWeight: 700, color: isMine ? 'var(--danger)' : 'var(--ink)' }}>
+                      {g.title}
+                    </span>
+                    {isMine && (
+                      <span style={{ fontSize: '0.64rem', color: 'var(--danger)', fontWeight: 800, display: 'inline-flex', alignItems: 'center', gap: 3 }}>
+                        <Ban size={10} /> BANNED
+                      </span>
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </>
+        ) : (
+          <>
+            <h3 style={{ margin: '0 0 12px', fontFamily: 'var(--font-display)', fontSize: '1.25rem' }}>
+              Bans Revealed!
+            </h3>
+
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10, marginBottom: 18 }}>
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 11,
+                  background: 'rgba(248, 113, 113, 0.1)',
+                  border: '1px solid rgba(248, 113, 113, 0.35)',
+                }}
+              >
+                <div style={{ fontSize: '0.7rem', color: 'var(--ink-3)', fontWeight: 600 }}>YOU BANNED</div>
+                <div style={{ fontWeight: 800, marginTop: 4, color: 'var(--danger)' }}>
+                  {gameById(myBan) ? `${gameById(myBan)!.icon} ${gameById(myBan)!.title}` : 'No ban'}
+                </div>
+              </div>
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 11,
+                  background: 'rgba(248, 113, 113, 0.1)',
+                  border: '1px solid rgba(248, 113, 113, 0.35)',
+                }}
+              >
+                <div style={{ fontSize: '0.7rem', color: 'var(--ink-3)', fontWeight: 600 }}>
+                  {opponent.displayName.toUpperCase()} BANNED
+                </div>
+                <div style={{ fontWeight: 800, marginTop: 4, color: 'var(--danger)' }}>
+                  {gameById(oppBan) ? `${gameById(oppBan)!.icon} ${gameById(oppBan)!.title}` : 'No ban'}
+                </div>
+              </div>
+            </div>
+
+            {chosenGame && (
+              <div
+                style={{
+                  padding: 16,
+                  borderRadius: 12,
+                  background: 'var(--accent-muted)',
+                  border: '1.5px solid var(--accent)',
+                }}
+              >
+                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
+                  <Check size={13} /> SELECTED FROM REMAINING POOL
+                </div>
+                <div style={{ fontSize: '1.45rem', fontWeight: 800, marginTop: 4 }}>
+                  {chosenGame.icon} {chosenGame.title}
+                </div>
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </div>
+  );
+};

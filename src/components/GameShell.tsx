@@ -1,5 +1,5 @@
-import React, { useEffect, useState } from 'react';
-import { Flag, Home, Settings, Swords, Timer, Volume2, VolumeX } from 'lucide-react';
+import React, { useEffect, useRef, useState } from 'react';
+import { Flag, HelpCircle, Home, Settings, Smile, Swords, Timer, Volume2, VolumeX, X } from 'lucide-react';
 import type { GameModule } from '../core/types';
 import {
   getFrameById,
@@ -7,11 +7,25 @@ import {
   getRankTier,
   type PlayerProfile,
 } from '../core/ranking';
+import { GAME_QUICK_TIPS } from '../core/gameTips';
+import { supabase, type MatchmakingOpponent } from '../core/supabase';
+import { sound } from '../core/sound';
 import type { ActiveDuelConfig } from './FriendsView';
-import type { MatchmakingOpponent } from '../core/supabase';
+
+const QUICK_EMOTES = [
+  'gg',
+  'lucky',
+  'oops',
+  'rematch',
+  'skill issue',
+  'bomboclat lucky',
+  'ballright',
+  'gooor aim',
+] as const;
 
 interface GameShellProps {
   game: GameModule;
+  roomId: string;
   profile: PlayerProfile;
   activeDuel: ActiveDuelConfig | null;
   matchedOpponent: MatchmakingOpponent | null;
@@ -26,6 +40,7 @@ interface GameShellProps {
 
 export const GameShell: React.FC<GameShellProps> = ({
   game,
+  roomId,
   profile,
   activeDuel,
   matchedOpponent,
@@ -38,10 +53,65 @@ export const GameShell: React.FC<GameShellProps> = ({
   children,
 }) => {
   const [confirmExit, setConfirmExit] = useState(false);
+  const [showTip, setShowTip] = useState(true);
+  const [emoteToast, setEmoteToast] = useState<{ sender: string; text: string; isMe: boolean } | null>(null);
+  const [emoteCooldown, setEmoteCooldown] = useState(false);
+  const emoteChannelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
+  const emoteTimerRef = useRef<number | null>(null);
   const [turnCountdown, setTurnCountdown] = useState<number>(profile.turnTimerSec);
   const tier = getRankTier(profile.elo);
   const frame = getFrameById(profile.customization.frameId);
   const nameColor = getNameColorById(profile.customization.nameColorId);
+  const tip = GAME_QUICK_TIPS[game.id];
+
+  // Auto-hide the 1-sentence rules tip + mini diagram after 4 seconds (always reopenable via ?)
+  useEffect(() => {
+    setShowTip(true);
+    const t = window.setTimeout(() => setShowTip(false), 4000);
+    return () => window.clearTimeout(t);
+  }, [game.id, roomId]);
+
+  // Live Quick Emotes Realtime channel (no free-text chat)
+  useEffect(() => {
+    if (!supabase || !roomId) return;
+    const ch = supabase
+      .channel(`emotes:${roomId}`, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'emote' }, ({ payload }) => {
+        if (!payload) return;
+        const { sender, text } = payload as { sender: string; text: string };
+        sound.click();
+        setEmoteToast({ sender, text, isMe: false });
+        if (emoteTimerRef.current) window.clearTimeout(emoteTimerRef.current);
+        emoteTimerRef.current = window.setTimeout(() => setEmoteToast(null), 2800);
+      })
+      .subscribe();
+    emoteChannelRef.current = ch;
+    return () => {
+      if (emoteTimerRef.current) window.clearTimeout(emoteTimerRef.current);
+      if (supabase && emoteChannelRef.current) {
+        void supabase.removeChannel(emoteChannelRef.current);
+      }
+      emoteChannelRef.current = null;
+    };
+  }, [roomId]);
+
+  const handleSendEmote = (text: string) => {
+    if (emoteCooldown) return;
+    sound.click();
+    setEmoteCooldown(true);
+    window.setTimeout(() => setEmoteCooldown(false), 2000);
+    const sender = profile.customization.displayName.trim() || 'Player';
+    setEmoteToast({ sender, text, isMe: true });
+    if (emoteTimerRef.current) window.clearTimeout(emoteTimerRef.current);
+    emoteTimerRef.current = window.setTimeout(() => setEmoteToast(null), 2600);
+    if (emoteChannelRef.current) {
+      void emoteChannelRef.current.send({
+        type: 'broadcast',
+        event: 'emote',
+        payload: { sender, text },
+      });
+    }
+  };
 
   // Esc key toggles shell Surrender/Lobby menu
   useEffect(() => {
@@ -172,6 +242,23 @@ export const GameShell: React.FC<GameShellProps> = ({
             <button
               type="button"
               className="icon-btn"
+              onClick={() => {
+                sound.click();
+                setShowTip((s) => !s);
+              }}
+              aria-label="Game Rules Tip"
+              title="How to Play (?)"
+              style={{
+                borderColor: showTip ? 'var(--accent)' : undefined,
+                color: showTip ? 'var(--accent)' : undefined,
+              }}
+            >
+              <HelpCircle size={16} />
+            </button>
+
+            <button
+              type="button"
+              className="icon-btn"
               onClick={onToggleSound}
               aria-label={profile.soundEnabled ? 'Mute sound' : 'Unmute sound'}
               title={profile.soundEnabled ? 'Sound On' : 'Sound Muted'}
@@ -239,7 +326,115 @@ export const GameShell: React.FC<GameShellProps> = ({
         </div>
       </header>
 
-      <main className="game-stage">{children}</main>
+      <main className="game-stage" style={{ position: 'relative' }}>
+        {/* 4-Second Quick Rules Tip + Mini Diagram (always reopenable via ?) */}
+        {showTip && tip && (
+          <div
+            style={{
+              maxWidth: 680,
+              margin: '0 auto 14px',
+              padding: '10px 14px',
+              borderRadius: 12,
+              background: 'rgba(20, 20, 25, 0.96)',
+              border: '1px solid rgba(198, 241, 53, 0.4)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 14,
+              flexWrap: 'wrap',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', gap: 14, flex: 1, minWidth: 240 }}>
+              <div style={{ flexShrink: 0 }}>{tip.diagram}</div>
+              <div style={{ fontSize: '0.84rem', color: 'var(--ink)', lineHeight: 1.4 }}>
+                <strong style={{ color: 'var(--accent)' }}>{game.title}:</strong> {tip.sentence}
+              </div>
+            </div>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 26, height: 26 }}
+              onClick={() => setShowTip(false)}
+              aria-label="Dismiss tip"
+            >
+              <X size={13} />
+            </button>
+          </div>
+        )}
+
+        {/* Live Quick Emote Toast */}
+        {emoteToast && (
+          <div
+            style={{
+              position: 'fixed',
+              bottom: 76,
+              right: 22,
+              zIndex: 900,
+              padding: '10px 16px',
+              borderRadius: 12,
+              background: emoteToast.isMe ? 'var(--surface)' : 'rgba(198, 241, 53, 0.14)',
+              border: emoteToast.isMe ? '1px solid var(--border-strong)' : '1.5px solid var(--accent)',
+              boxShadow: '0 10px 26px rgba(0,0,0,0.45)',
+              fontSize: '0.88rem',
+              fontWeight: 700,
+            }}
+          >
+            <span style={{ color: emoteToast.isMe ? 'var(--ink-3)' : 'var(--accent)', marginRight: 6 }}>
+              {emoteToast.sender}:
+            </span>
+            <span>&ldquo;{emoteToast.text}&rdquo;</span>
+          </div>
+        )}
+
+        {children}
+
+        {/* Quick Emotes Bar (Zero free-text chat) */}
+        <div
+          style={{
+            maxWidth: 820,
+            margin: '16px auto 0',
+            padding: '8px 12px',
+            borderRadius: 12,
+            background: 'var(--surface)',
+            border: '1px solid var(--border)',
+            display: 'flex',
+            alignItems: 'center',
+            gap: 6,
+            flexWrap: 'wrap',
+            justifyContent: 'center',
+          }}
+        >
+          <span
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 5,
+              fontSize: '0.74rem',
+              color: 'var(--ink-3)',
+              fontWeight: 700,
+              marginRight: 4,
+            }}
+          >
+            <Smile size={14} /> Quick Emotes:
+          </span>
+          {QUICK_EMOTES.map((em) => (
+            <button
+              key={em}
+              type="button"
+              disabled={emoteCooldown}
+              onClick={() => handleSendEmote(em)}
+              className="btn btn-secondary btn-sm"
+              style={{
+                padding: '4px 10px',
+                fontSize: '0.76rem',
+                borderRadius: 999,
+              }}
+            >
+              {em}
+            </button>
+          ))}
+        </div>
+      </main>
     </div>
   );
 };

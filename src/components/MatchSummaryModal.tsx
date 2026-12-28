@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Award,
   Check,
@@ -6,7 +6,7 @@ import {
   Dices,
   Download,
   Home,
-  RefreshCw,
+  Lock,
   RotateCcw,
   Swords,
   TrendingDown,
@@ -15,19 +15,20 @@ import {
 import type { GameModule, GameResult } from '../core/types';
 import type { MatchRewardSummary, PlayerProfile } from '../core/ranking';
 import type { ActiveDuelConfig } from './FriendsView';
-import { GAMES } from '../games/registry';
+import { supabase } from '../core/supabase';
 import { sound } from '../core/sound';
 
 interface MatchSummaryModalProps {
   profile: PlayerProfile;
   game: GameModule;
+  roomId: string;
+  rematchCount: number;
   result: GameResult;
   reward: MatchRewardSummary;
   activeDuel: ActiveDuelConfig | null;
   onNextBo3Game?: () => void;
   onNextRandom: () => void;
-  onPlayAgain: () => void;
-  onSwapGame: (nextGame: GameModule) => void;
+  onAcceptRematch: () => void;
   onBackToHub: () => void;
 }
 
@@ -203,17 +204,64 @@ function downloadMatchCardPng(
 export const MatchSummaryModal: React.FC<MatchSummaryModalProps> = ({
   profile,
   game,
+  roomId,
+  rematchCount,
   result,
   reward,
   activeDuel,
   onNextBo3Game,
   onNextRandom,
-  onPlayAgain,
-  onSwapGame,
+  onAcceptRematch,
   onBackToHub,
 }) => {
   const [copied, setCopied] = useState(false);
-  const [showSwapPicker, setShowSwapPicker] = useState(false);
+  const [iRequestedRematch, setIRequestedRematch] = useState(false);
+  const [oppRequestedRematch, setOppRequestedRematch] = useState(false);
+  const rematchChannelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
+  const rematchLaunchedRef = useRef(false);
+
+  const rematchLocked = rematchCount >= 1;
+
+  useEffect(() => {
+    if (!supabase || !roomId || rematchLocked) return;
+    const ch = supabase
+      .channel(`rematch:${roomId}`, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'rematch_req' }, () => {
+        sound.rollSelect();
+        setOppRequestedRematch(true);
+      })
+      .on('broadcast', { event: 'rematch_go' }, () => {
+        if (rematchLaunchedRef.current) return;
+        rematchLaunchedRef.current = true;
+        sound.rollSelect();
+        onAcceptRematch();
+      })
+      .subscribe();
+    rematchChannelRef.current = ch;
+    return () => {
+      if (supabase && rematchChannelRef.current) {
+        void supabase.removeChannel(rematchChannelRef.current);
+      }
+      rematchChannelRef.current = null;
+    };
+  }, [roomId, rematchLocked]);
+
+  const handleRematchClick = () => {
+    if (rematchLocked || rematchLaunchedRef.current) return;
+    sound.click();
+    if (oppRequestedRematch) {
+      rematchLaunchedRef.current = true;
+      if (rematchChannelRef.current) {
+        void rematchChannelRef.current.send({ type: 'broadcast', event: 'rematch_go', payload: {} });
+      }
+      onAcceptRematch();
+      return;
+    }
+    setIRequestedRematch(true);
+    if (rematchChannelRef.current) {
+      void rematchChannelRef.current.send({ type: 'broadcast', event: 'rematch_req', payload: {} });
+    }
+  };
 
   const isWin = result.outcome === 'win';
   const isLoss = result.outcome === 'loss';
@@ -367,34 +415,6 @@ export const MatchSummaryModal: React.FC<MatchSummaryModalProps> = ({
           </button>
         </div>
 
-        {/* Swap Game Inline Picker */}
-        {showSwapPicker && (
-          <div
-            style={{
-              marginBottom: 14,
-              padding: 12,
-              borderRadius: 11,
-              background: 'var(--surface-subtle)',
-              border: '1px solid var(--border)',
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 6,
-              justifyContent: 'center',
-            }}
-          >
-            {GAMES.filter((g) => g.id !== game.id).map((g) => (
-              <button
-                key={g.id}
-                type="button"
-                className="btn btn-secondary btn-sm"
-                onClick={() => onSwapGame(g)}
-              >
-                {g.icon} {g.title}
-              </button>
-            ))}
-          </div>
-        )}
-
         {/* Primary Action Stack */}
         <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
           {bo3Continues && onNextBo3Game ? (
@@ -403,20 +423,45 @@ export const MatchSummaryModal: React.FC<MatchSummaryModalProps> = ({
             </button>
           ) : (
             <button type="button" className="btn btn-primary" onClick={onNextRandom}>
-              <Dices size={16} /> Spin Next Random Game
+              <Dices size={16} /> Find Next 1v1 Match
             </button>
           )}
 
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
-            <button type="button" className="btn btn-secondary btn-sm" onClick={onPlayAgain}>
-              <RotateCcw size={13} /> Rematch
-            </button>
+          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
             <button
               type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => setShowSwapPicker((s) => !s)}
+              className={`btn btn-sm ${
+                rematchLocked
+                  ? 'btn-secondary'
+                  : oppRequestedRematch
+                  ? 'btn-success'
+                  : 'btn-secondary'
+              }`}
+              disabled={rematchLocked || iRequestedRematch}
+              onClick={handleRematchClick}
+              title={
+                rematchLocked
+                  ? 'Anti-ELO farm protection: max 1 rematch per opponent matchup'
+                  : 'Request a 1v1 rematch (max 1 rematch per matchup)'
+              }
             >
-              <RefreshCw size={13} /> Swap Game
+              {rematchLocked ? (
+                <>
+                  <Lock size={13} /> Rematch Locked (1/1)
+                </>
+              ) : oppRequestedRematch ? (
+                <>
+                  <RotateCcw size={13} /> Accept Rematch!
+                </>
+              ) : iRequestedRematch ? (
+                <>
+                  <RotateCcw size={13} /> Waiting for Opponent...
+                </>
+              ) : (
+                <>
+                  <RotateCcw size={13} /> Rematch (1/1)
+                </>
+              )}
             </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={onBackToHub}>
               <Home size={13} /> Launcher
