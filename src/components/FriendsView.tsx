@@ -39,6 +39,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   onStartDuel,
 }) => {
   const [inputVal, setInputVal] = useState('');
+  const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [copiedTag, setCopiedTag] = useState(false);
   const [loading, setLoading] = useState(false);
@@ -130,9 +131,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
 
   const handleSendRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!inputVal.trim()) return;
+    if (!inputVal.trim() || sending) return;
+    setSending(true);
     setFeedback(null);
     const res = await sendCloudFriendRequest(profile.accountId, inputVal);
+    setSending(false);
     if (res.ok) {
       sound.rollSelect();
       setInputVal('');
@@ -296,10 +299,13 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 setFeedback(null);
               }}
             />
-            <button type="submit" className="btn btn-primary btn-sm" style={{ flexShrink: 0 }}>
-              <UserPlus size={15} /> Send
+            <button type="submit" className="btn btn-primary btn-sm" style={{ flexShrink: 0 }} disabled={sending}>
+              <UserPlus size={15} /> {sending ? 'Checking...' : 'Send'}
             </button>
           </form>
+          <div style={{ marginTop: 6, fontSize: '0.74rem', color: 'var(--ink-3)' }}>
+            Verified directly against the ThePit player database — only registered players can be added.
+          </div>
           {feedback && (
             <div
               style={{

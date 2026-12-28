@@ -17,6 +17,7 @@ import {
   type CloudProfileRow,
   fetchCloudLeaderboard,
   fetchCurrentCloudSession,
+  type MatchmakingOpponent,
   rowToPlayerProfile,
   signInWithEmail,
   signOutCloud,
@@ -29,6 +30,7 @@ import { AuthGate } from './components/AuthGate';
 import { Hub } from './components/Hub';
 import { GameShell } from './components/GameShell';
 import { RouletteModal } from './components/RouletteModal';
+import { MatchmakingModal } from './components/MatchmakingModal';
 import { MatchSummaryModal } from './components/MatchSummaryModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SupportModal } from './components/SupportModal';
@@ -111,6 +113,8 @@ export const App: React.FC = () => {
 
   const [activeGame, setActiveGame] = useState<GameModule | null>(null);
   const [activeDuel, setActiveDuel] = useState<ActiveDuelConfig | null>(null);
+  const [searchingGame, setSearchingGame] = useState<GameModule | null>(null);
+  const [matchedOpponent, setMatchedOpponent] = useState<MatchmakingOpponent | null>(null);
   const [sessionKey, setSessionKey] = useState(0);
   const [rouletteMode, setRouletteMode] = useState<'instant' | 'preview' | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -380,20 +384,32 @@ export const App: React.FC = () => {
     });
   };
 
-  const launchGame = (game: GameModule, duel: ActiveDuelConfig | null = null) => {
+  const launchGame = (
+    game: GameModule,
+    duel: ActiveDuelConfig | null = null,
+    opponent: MatchmakingOpponent | null = null
+  ) => {
     matchStartRef.current = Date.now();
     runWithViewTransition(() => {
       setRouletteMode(null);
+      setSearchingGame(null);
       setMatchEnd(null);
       setActiveDuel(duel);
+      setMatchedOpponent(opponent);
       setActiveGame(game);
       setLastGameId(game.id);
       setSessionKey((k) => k + 1);
     });
   };
 
+  const startMatchmaking = (game: GameModule) => {
+    setRouletteMode(null);
+    setMatchEnd(null);
+    setSearchingGame(game);
+  };
+
   const handleStartDuel = (duel: ActiveDuelConfig) => {
-    launchGame(duel.gamesQueue[duel.currentIndex], duel);
+    launchGame(duel.gamesQueue[duel.currentIndex], duel, null);
   };
 
   const handleGameFinish = (result: GameResult, eloPenaltyMultiplier = 1) => {
@@ -420,8 +436,16 @@ export const App: React.FC = () => {
       gameTitle: activeGame.title,
       outcome: result.outcome,
       reason: result.reason,
-      opponentName: activeDuel ? activeDuel.friend.displayName : 'Pit AI',
-      opponentElo: activeDuel ? activeDuel.friend.elo : undefined,
+      opponentName: activeDuel
+        ? activeDuel.friend.displayName
+        : matchedOpponent
+        ? matchedOpponent.displayName
+        : 'Pit AI',
+      opponentElo: activeDuel
+        ? activeDuel.friend.elo
+        : matchedOpponent
+        ? matchedOpponent.elo
+        : undefined,
       duelMode: activeDuel?.mode,
       durationSec,
       isFriendDuel: Boolean(activeDuel),
@@ -492,6 +516,8 @@ export const App: React.FC = () => {
       setMatchEnd(null);
       setActiveGame(null);
       setActiveDuel(null);
+      setMatchedOpponent(null);
+      setSearchingGame(null);
     });
     void fetchCloudLeaderboard().then(setCloudAccounts);
   };
@@ -499,21 +525,26 @@ export const App: React.FC = () => {
   const handleNextRandom = () => {
     sound.click();
     const next = pickRandomGame(activeGame?.id);
-    launchGame(next, null);
+    startMatchmaking(next);
   };
 
   const handlePlayAgain = () => {
     if (!activeGame) return;
     sound.click();
-    launchGame(activeGame, activeDuel ? { ...activeDuel, playerScore: 0, friendScore: 0, currentIndex: 0 } : null);
+    if (activeDuel) {
+      launchGame(activeGame, { ...activeDuel, playerScore: 0, friendScore: 0, currentIndex: 0 }, null);
+    } else {
+      startMatchmaking(activeGame);
+    }
   };
 
   const handleSwapGame = (nextGame: GameModule) => {
     sound.click();
-    const nextDuel = activeDuel
-      ? { ...activeDuel, gamesQueue: [nextGame], currentIndex: 0, playerScore: 0, friendScore: 0 }
-      : null;
-    launchGame(nextGame, nextDuel);
+    if (activeDuel) {
+      launchGame(nextGame, { ...activeDuel, gamesQueue: [nextGame], currentIndex: 0, playerScore: 0, friendScore: 0 }, null);
+    } else {
+      startMatchmaking(nextGame);
+    }
   };
 
   const handleNextBo3Game = () => {
@@ -537,6 +568,7 @@ export const App: React.FC = () => {
             game={activeGame}
             profile={profile}
             activeDuel={activeDuel}
+            matchedOpponent={matchedOpponent}
             matchFinished={matchEnd !== null}
             onToggleSound={handleToggleSound}
             onOpenSettings={() => setSettingsOpen(true)}
@@ -557,7 +589,7 @@ export const App: React.FC = () => {
             profile={profile}
             allAccounts={[profile]}
             cloudAccounts={cloudAccounts}
-            onLaunchGame={(g) => launchGame(g, null)}
+            onLaunchGame={(g) => startMatchmaking(g)}
             onPlayRandomPreview={() => {
               sound.click();
               setRouletteMode('preview');
@@ -585,8 +617,17 @@ export const App: React.FC = () => {
         <RouletteModal
           mode={rouletteMode}
           excludeGameId={lastGameId}
-          onLaunch={(g) => launchGame(g, null)}
+          onLaunch={(g) => startMatchmaking(g)}
           onCancel={() => setRouletteMode(null)}
+        />
+      )}
+
+      {searchingGame && (
+        <MatchmakingModal
+          game={searchingGame}
+          profile={profile}
+          onMatched={(opponent) => launchGame(searchingGame, null, opponent)}
+          onCancel={() => setSearchingGame(null)}
         />
       )}
 

@@ -442,32 +442,86 @@ export async function sendCloudFriendRequest(
 ): Promise<{ ok: boolean; message: string }> {
   if (!supabase) return { ok: false, message: 'Cloud database is not configured.' };
   const q = rawQuery.trim();
-  if (!q) return { ok: false, message: 'Enter a player name or #TAG.' };
+  if (!q) return { ok: false, message: 'Enter a registered player name or #TAG.' };
 
-  let nameQuery = q;
+  // Escape SQL LIKE wildcards so users can never match random accounts with % or _
+  const sanitizeExact = (s: string) => s.replace(/[%_\\]/g, '').trim();
+
+  let nameQuery = sanitizeExact(q);
   let tagQuery = '';
   if (q.includes('#')) {
     const parts = q.split('#');
-    nameQuery = parts[0].trim();
-    tagQuery = `#${parts[1].trim().toUpperCase()}`;
+    nameQuery = sanitizeExact(parts[0]);
+    const rawTag = sanitizeExact(parts[1] || '').toUpperCase();
+    tagQuery = rawTag ? `#${rawTag}` : '';
   }
 
-  let req = supabase.from('profiles').select('id, display_name, tag').neq('id', senderId).limit(5);
+  if (!nameQuery && !tagQuery) {
+    return { ok: false, message: 'Enter a valid player name or #TAG.' };
+  }
+
+  let req = supabase
+    .from('profiles')
+    .select('id, display_name, tag')
+    .eq('is_banned', false)
+    .limit(5);
+
   if (tagQuery && nameQuery) {
     req = req.ilike('display_name', nameQuery).ilike('tag', tagQuery);
   } else if (tagQuery) {
     req = req.ilike('tag', tagQuery);
   } else {
-    req = req.ilike('display_name', q);
+    req = req.ilike('display_name', nameQuery);
   }
 
   const { data: matches, error: findErr } = await req;
   if (findErr) return { ok: false, message: findErr.message };
   if (!matches || matches.length === 0) {
-    return { ok: false, message: `No registered player found for "${q}".` };
+    return {
+      ok: false,
+      message: `No registered player found in ThePit database for "${q}".`,
+    };
   }
 
-  const target = matches[0];
+  const target = matches.find((m) => m.id !== senderId);
+  if (!target) {
+    return { ok: false, message: "You can't send a friend request to yourself." };
+  }
+
+  // Check existing relationship in either direction
+  const { data: existing } = await supabase
+    .from('friend_requests')
+    .select('id, sender_id, receiver_id, status')
+    .or(
+      `and(sender_id.eq.${senderId},receiver_id.eq.${target.id}),and(sender_id.eq.${target.id},receiver_id.eq.${senderId})`
+    );
+
+  if (existing && existing.length > 0) {
+    const rel = existing[0];
+    if (rel.status === 'accepted') {
+      return {
+        ok: false,
+        message: `You are already friends with ${target.display_name}${target.tag}.`,
+      };
+    }
+    if (rel.status === 'pending') {
+      if (rel.sender_id === senderId) {
+        return {
+          ok: false,
+          message: `Friend request already pending for ${target.display_name}${target.tag}.`,
+        };
+      }
+      return {
+        ok: false,
+        message: `${target.display_name}${target.tag} already sent you a request — accept it in Incoming Requests below!`,
+      };
+    }
+    // If previously denied, remove old denied row so a fresh request can be sent
+    if (rel.status === 'denied') {
+      await supabase.from('friend_requests').delete().eq('id', rel.id);
+    }
+  }
+
   const { error: insertErr } = await supabase.from('friend_requests').insert({
     sender_id: senderId,
     receiver_id: target.id,
@@ -476,12 +530,80 @@ export async function sendCloudFriendRequest(
 
   if (insertErr) {
     if (insertErr.code === '23505') {
-      return { ok: false, message: `A request or friendship with ${target.display_name}${target.tag} already exists.` };
+      return {
+        ok: false,
+        message: `A request or friendship with ${target.display_name}${target.tag} already exists.`,
+      };
     }
     return { ok: false, message: insertErr.message };
   }
 
-  return { ok: true, message: `Friend request sent to ${target.display_name}${target.tag}!` };
+  return {
+    ok: true,
+    message: `Verified in database — friend request sent to ${target.display_name}${target.tag}!`,
+  };
+}
+
+export interface MatchmakingOpponent {
+  id: string;
+  displayName: string;
+  tag: string;
+  elo: number;
+}
+
+export interface MatchmakingJoinResult {
+  ok: boolean;
+  matched: boolean;
+  queueId?: string;
+  roomId?: string;
+  opponent?: MatchmakingOpponent;
+  error?: string;
+}
+
+export async function joinMatchmakingQueue(gameId: string): Promise<MatchmakingJoinResult> {
+  if (!supabase) return { ok: false, matched: false, error: 'Cloud database not configured.' };
+  const { data, error } = await supabase.rpc('find_or_join_matchmaking', {
+    p_game_id: gameId,
+  });
+  if (error || !data) {
+    return { ok: false, matched: false, error: error?.message || 'Matchmaking error.' };
+  }
+  const res = data as Record<string, unknown>;
+  return {
+    ok: Boolean(res.ok),
+    matched: Boolean(res.matched),
+    queueId: res.queueId as string | undefined,
+    roomId: res.roomId as string | undefined,
+    opponent: res.opponent as MatchmakingOpponent | undefined,
+    error: res.error as string | undefined,
+  };
+}
+
+export async function pollMatchmakingQueue(queueId: string): Promise<MatchmakingJoinResult> {
+  if (!supabase) return { ok: false, matched: false, error: 'Cloud database not configured.' };
+  const { data, error } = await supabase.rpc('poll_matchmaking_queue', {
+    p_queue_id: queueId,
+  });
+  if (error || !data) {
+    return { ok: false, matched: false, error: error?.message || 'Poll failed.' };
+  }
+  const res = data as Record<string, unknown>;
+  return {
+    ok: Boolean(res.ok),
+    matched: Boolean(res.matched),
+    roomId: res.roomId as string | undefined,
+    opponent: res.opponent as MatchmakingOpponent | undefined,
+    error: res.error as string | undefined,
+  };
+}
+
+export async function cancelMatchmakingQueue(queueId: string): Promise<void> {
+  if (!supabase || !queueId) return;
+  await supabase
+    .from('matchmaking_queue')
+    .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+    .eq('id', queueId)
+    .eq('status', 'searching');
 }
 
 export async function respondCloudFriendRequest(

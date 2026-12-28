@@ -8,11 +8,13 @@ import {
   type PlayerProfile,
 } from '../core/ranking';
 import type { ActiveDuelConfig } from './FriendsView';
+import type { MatchmakingOpponent } from '../core/supabase';
 
 interface GameShellProps {
   game: GameModule;
   profile: PlayerProfile;
   activeDuel: ActiveDuelConfig | null;
+  matchedOpponent: MatchmakingOpponent | null;
   matchFinished: boolean;
   onToggleSound: () => void;
   onOpenSettings: () => void;
@@ -26,6 +28,7 @@ export const GameShell: React.FC<GameShellProps> = ({
   game,
   profile,
   activeDuel,
+  matchedOpponent,
   matchFinished,
   onToggleSound,
   onOpenSettings,
@@ -99,6 +102,16 @@ export const GameShell: React.FC<GameShellProps> = ({
                     Bo3 ({activeDuel.playerScore}–{activeDuel.friendScore})
                   </span>
                 )}
+              </div>
+            )}
+
+            {!activeDuel && matchedOpponent && (
+              <div className="elo-pill" style={{ borderColor: 'rgba(52, 211, 153, 0.4)' }}>
+                <Swords size={13} style={{ color: 'var(--success)' }} />
+                <span>vs {matchedOpponent.displayName}</span>
+                <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '0.74rem' }}>
+                  {matchedOpponent.tag} · {matchedOpponent.elo}
+                </span>
               </div>
             )}
 
