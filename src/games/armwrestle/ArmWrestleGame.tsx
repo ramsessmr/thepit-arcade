@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
 import { usePvpState } from '../../core/pvp';
+import { supabase } from '../../core/supabase';
 import { sound } from '../../core/sound';
 
 const TARGET_POINTS = 50;
 const TARGET_ROUNDS = 2; // Best of 3
+const START_COUNTDOWN_SEC = 4;
 const MEDIUM_HALF_DEG = 23; // 46 deg medium arc (+5 pts)
 const SMALL_HALF_DEG = 7; // 14 deg inner bullseye arc (+12 pts)
 const POINTS_GOOD = 5;
@@ -23,10 +25,10 @@ interface ArmWrestlePvpState extends Record<string, unknown> {
   roundWins: [number, number];
   points: [number, number];
   checkIndex: number;
-  zoneCenterDeg: number; // 65..295 so needle always has a fair run-up from 0
+  zoneCenterDeg: number; // 75..285 so needle always has fair anticipation from 0
   bullseyeCenterDeg: number; // placed inside the medium zone
   direction: 1 | -1; // 1 = CW, -1 = CCW
-  speedMs: number; // full 360 sweep duration (faster as score climbs)
+  speedMs: number; // full 360 sweep duration
   submissions: [CheckSubmission | null, CheckSubmission | null];
   roundActive: boolean;
   banner: string;
@@ -54,8 +56,7 @@ function describeArc(
 }
 
 function angularDiff(a: number, b: number): number {
-  const diff = Math.abs(((a - b) % 360 + 540) % 360 - 180);
-  return diff;
+  return Math.abs(((a - b) % 360 + 540) % 360 - 180);
 }
 
 function generateNextCheck(
@@ -67,15 +68,12 @@ function generateNextCheck(
   direction: 1 | -1;
   speedMs: number;
 } {
-  // Keep zone between 75° and 285° so needle starting at 0° always has clean anticipation
   const zoneCenterDeg = 75 + Math.floor(Math.random() * 210);
-  // Place small bullseye cleanly inside the medium zone (±10° offset from medium center)
   const innerOffset = Math.floor(Math.random() * 21) - 10;
   const bullseyeCenterDeg = zoneCenterDeg + innerOffset;
   const direction: 1 | -1 = checkIndex % 2 === 1 ? 1 : Math.random() < 0.55 ? -1 : 1;
-  // Gradually ramp speed from 1950ms down to 1350ms as players approach 50 pts
   const progress = Math.min(1, maxPoints / TARGET_POINTS);
-  const speedMs = Math.round(1950 - progress * 580);
+  const speedMs = Math.round(1950 - progress * 550);
   return { zoneCenterDeg, bullseyeCenterDeg, direction, speedMs };
 }
 
@@ -89,7 +87,7 @@ function createInitialState(): ArmWrestlePvpState {
     ...first,
     submissions: [null, null],
     roundActive: true,
-    banner: 'Round 1 · Press SPACE or Strike inside the glowing zone! First to 50 pts wins the round.',
+    banner: 'Round 1 · Get ready! Hit SPACE or click inside the glowing arc (First to 50 pts).',
   };
 }
 
@@ -99,31 +97,71 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     createInitialState
   );
 
+  const [countdownSec, setCountdownSec] = useState<number>(START_COUNTDOWN_SEC);
   const [needleDeg, setNeedleDeg] = useState(0);
   const [flashKind, setFlashKind] = useState<CheckResultKind | null>(null);
+
   const finishedRef = useRef(false);
+  const stateRef = useRef<ArmWrestlePvpState | null>(null);
+  stateRef.current = state;
   const sweepStartRef = useRef<number>(performance.now());
   const localSubmittedKeyRef = useRef<string>('');
+  const resolvedKeyRef = useRef<string>('');
   const needleDegRef = useRef<number>(0);
+  const myLocalSubRef = useRef<{ key: string; sub: CheckSubmission } | null>(null);
+  const seat1SubRef = useRef<{ key: string; sub: CheckSubmission } | null>(null);
+  const [localSubState, setLocalSubState] = useState<{ key: string; sub: CheckSubmission } | null>(null);
+  const awChannelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
 
   const mySeat = pvp.mySeat;
   const oppSeat: 0 | 1 = mySeat === 0 ? 1 : 0;
 
-  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    window.setTimeout(() => onFinish({ outcome, reason }), 550);
-  };
+  const finishOnce = useCallback(
+    (outcome: 'win' | 'loss' | 'draw', reason: string) => {
+      if (finishedRef.current) return;
+      finishedRef.current = true;
+      window.setTimeout(() => onFinish({ outcome, reason }), 550);
+    },
+    [onFinish]
+  );
 
   useEffect(() => {
     if (!remoteFinish || finishedRef.current) return;
     if (remoteFinish.winnerId === null) finishOnce('draw', remoteFinish.reason);
     else if (remoteFinish.winnerId === pvp.myId) finishOnce('win', remoteFinish.reason);
     else finishOnce('loss', remoteFinish.reason);
-  }, [remoteFinish, pvp.myId]);
+  }, [remoteFinish, pvp.myId, finishOnce]);
+
+  // 4-second "Starting in..." countdown at the beginning of EVERY round
+  useEffect(() => {
+    if (!ready || !state || !state.roundActive) return;
+    setCountdownSec(START_COUNTDOWN_SEC);
+    setNeedleDeg(0);
+    needleDegRef.current = 0;
+
+    let rem = START_COUNTDOWN_SEC;
+    sound.click();
+    const id = window.setInterval(() => {
+      rem -= 1;
+      if (rem <= 0) {
+        window.clearInterval(id);
+        setCountdownSec(0);
+        sound.rollSelect();
+      } else {
+        setCountdownSec(rem);
+        sound.click();
+      }
+    }, 1000);
+
+    return () => window.clearInterval(id);
+  }, [ready, state?.round, state?.roundActive]);
 
   const resolveBothSubmissions = useCallback(
     (cur: ArmWrestlePvpState, s0: CheckSubmission, s1: CheckSubmission) => {
+      const rKey = `${cur.round}-${cur.checkIndex}`;
+      if (resolvedKeyRef.current === rKey) return;
+      resolvedKeyRef.current = rKey;
+
       const nextPoints: [number, number] = [
         cur.points[0] + s0.points,
         cur.points[1] + s1.points,
@@ -133,7 +171,6 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       const p0Reached = nextPoints[0] >= TARGET_POINTS;
       const p1Reached = nextPoints[1] >= TARGET_POINTS;
 
-      // Check round completion (exact tie above 50 -> sudden death extra check!)
       if ((p0Reached || p1Reached) && nextPoints[0] !== nextPoints[1]) {
         const roundWinner: 0 | 1 = nextPoints[0] > nextPoints[1] ? 0 : 1;
         nextRoundWins[roundWinner] += 1;
@@ -157,7 +194,6 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         return;
       }
 
-      // Advance to next shared skill check
       const nextCheckIdx = cur.checkIndex + 1;
       const maxPts = Math.max(nextPoints[0], nextPoints[1]);
       const nextDial = generateNextCheck(maxPts, nextCheckIdx);
@@ -174,14 +210,79 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         banner: `Check #${cur.checkIndex}: ${pvp.myName} (${labelFor(mySeat === 0 ? s0 : s1)}) · ${pvp.opponentName} (${labelFor(oppSeat === 0 ? s0 : s1)})`,
       });
     },
-    [commitState, mySeat, oppSeat, pvp.myName, pvp.opponentName]
+    [commitState, finishOnce, mySeat, oppSeat, pvp.myName, pvp.opponentName]
   );
 
+  // Authoritative reconciliation: if both submissions exist on the board, Seat 0 resolves them cleanly
+  useEffect(() => {
+    if (!ready || !state || !state.roundActive || finishedRef.current) return;
+    if (state.submissions[0] !== null && state.submissions[1] !== null && mySeat === 0) {
+      const t = window.setTimeout(() => {
+        const latest = stateRef.current;
+        if (!latest || !latest.roundActive) return;
+        if (latest.submissions[0] && latest.submissions[1]) {
+          resolveBothSubmissions(latest, latest.submissions[0], latest.submissions[1]);
+        }
+      }, 320);
+      return () => window.clearTimeout(t);
+    }
+  }, [ready, state, mySeat, resolveBothSubmissions]);
+
+  // Race-free Broadcast channel: Seat 1 sends its submission to Seat 0; Seat 0 merges both & commits!
+  useEffect(() => {
+    if (pvp.isBot || !supabase) return;
+    const ch = supabase
+      .channel(`aw-sync:${pvp.roomId}`, { config: { broadcast: { self: false } } })
+      .on('broadcast', { event: 'aw_sub' }, ({ payload }) => {
+        if (!payload || payload.seat !== 1 || !payload.key || !payload.sub) return;
+        const incoming = { key: String(payload.key), sub: payload.sub as CheckSubmission };
+        seat1SubRef.current = incoming;
+        if (mySeat === 0) {
+          const cur = stateRef.current;
+          if (!cur || !cur.roundActive) return;
+          const curKey = `${cur.round}-${cur.checkIndex}`;
+          if (incoming.key !== curKey) return;
+          const mySub0 =
+            myLocalSubRef.current?.key === curKey
+              ? myLocalSubRef.current.sub
+              : cur.submissions[0];
+          if (mySub0) {
+            resolveBothSubmissions(cur, mySub0, incoming.sub);
+          }
+        }
+      })
+      .subscribe();
+    awChannelRef.current = ch;
+    return () => {
+      if (supabase && awChannelRef.current) void supabase.removeChannel(awChannelRef.current);
+      awChannelRef.current = null;
+    };
+  }, [pvp.roomId, pvp.isBot, mySeat, resolveBothSubmissions]);
+
+  // Seat 1 retries broadcasting its submission every 750ms until the check advances (zero lost packets)
+  useEffect(() => {
+    if (pvp.isBot || mySeat !== 1 || !localSubState || !state?.roundActive) return;
+    const curKey = `${state.round}-${state.checkIndex}`;
+    if (localSubState.key !== curKey) return;
+    const id = window.setInterval(() => {
+      if (awChannelRef.current) {
+        void awChannelRef.current.send({
+          type: 'broadcast',
+          event: 'aw_sub',
+          payload: { seat: 1, key: localSubState.key, sub: localSubState.sub },
+        });
+      }
+    }, 750);
+    return () => window.clearInterval(id);
+  }, [pvp.isBot, mySeat, localSubState, state?.round, state?.checkIndex, state?.roundActive]);
+
   const submitMyPress = useCallback(
-    (forcedMiss = false) => {
-      if (!ready || !state || !state.roundActive || finishedRef.current) return;
-      if (state.submissions[mySeat] !== null) return;
-      const checkKey = `${state.round}-${state.checkIndex}`;
+    (timedOut = false) => {
+      const cur = stateRef.current;
+      if (!ready || !cur || !cur.roundActive || finishedRef.current) return;
+      if (countdownSec > 0) return;
+
+      const checkKey = `${cur.round}-${cur.checkIndex}`;
       if (localSubmittedKeyRef.current === checkKey) return;
       localSubmittedKeyRef.current = checkKey;
 
@@ -189,12 +290,12 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       let kind: CheckResultKind = 'miss';
       let pts = 0;
 
-      if (!forcedMiss) {
-        if (angularDiff(curDeg, state.bullseyeCenterDeg) <= SMALL_HALF_DEG + 1.5) {
+      if (!timedOut) {
+        if (angularDiff(curDeg, cur.bullseyeCenterDeg) <= SMALL_HALF_DEG + 1.5) {
           kind = 'perfect';
           pts = POINTS_PERFECT;
           sound.win();
-        } else if (angularDiff(curDeg, state.zoneCenterDeg) <= MEDIUM_HALF_DEG + 1.5) {
+        } else if (angularDiff(curDeg, cur.zoneCenterDeg) <= MEDIUM_HALF_DEG + 1.5) {
           kind = 'good';
           pts = POINTS_GOOD;
           sound.rollSelect();
@@ -213,48 +314,78 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       const mySub: CheckSubmission = {
         kind,
         points: pts,
-        pressedDeg: forcedMiss ? null : curDeg,
+        pressedDeg: timedOut ? null : curDeg,
       };
 
-      const oppSub = state.submissions[oppSeat];
-      if (oppSub !== null) {
-        const s0 = mySeat === 0 ? mySub : oppSub;
-        const s1 = mySeat === 1 ? mySub : oppSub;
-        resolveBothSubmissions(state, s0, s1);
-      } else {
-        const nextSubs: [CheckSubmission | null, CheckSubmission | null] = [
-          mySeat === 0 ? mySub : state.submissions[0],
-          mySeat === 1 ? mySub : state.submissions[1],
-        ];
+      myLocalSubRef.current = { key: checkKey, sub: mySub };
+      setLocalSubState({ key: checkKey, sub: mySub });
+
+      if (pvp.isBot) {
+        // Bot mode: store Seat 0 submission in state so Bot effect responds
         void commitState({
-          ...state,
-          submissions: nextSubs,
+          ...cur,
+          submissions: [mySub, cur.submissions[1]],
         });
+        return;
+      }
+
+      if (mySeat === 0) {
+        // Seat 0 is authoritative: if Seat 1 already sent its submission, resolve immediately!
+        const s1 =
+          seat1SubRef.current?.key === checkKey
+            ? seat1SubRef.current.sub
+            : cur.submissions[1];
+        if (s1) {
+          resolveBothSubmissions(cur, mySub, s1);
+        } else {
+          void commitState({
+            ...cur,
+            submissions: [mySub, cur.submissions[1]],
+          });
+        }
+      } else {
+        // Seat 1 sends its submission via Broadcast directly to Seat 0 (no DB write collision!)
+        if (awChannelRef.current) {
+          void awChannelRef.current.send({
+            type: 'broadcast',
+            event: 'aw_sub',
+            payload: { seat: 1, key: checkKey, sub: mySub },
+          });
+        }
       }
     },
-    [ready, state, mySeat, oppSeat, commitState, resolveBothSubmissions]
+    [ready, countdownSec, mySeat, pvp.isBot, commitState, resolveBothSubmissions]
   );
 
-  // 60fps needle sweep animation for each shared skill check
+  const submitMyPressRef = useRef(submitMyPress);
+  submitMyPressRef.current = submitMyPress;
+
+  // 60fps needle sweep animation (ONLY runs once 4s countdown finishes!)
+  const curCheckKey = state ? `${state.round}-${state.checkIndex}` : '';
+  const myAlreadySubmitted =
+    Boolean(state?.submissions[mySeat]) || localSubState?.key === curCheckKey;
   useEffect(() => {
     if (!ready || !state || !state.roundActive || finishedRef.current) return;
-    if (state.submissions[mySeat] !== null) return;
+    if (countdownSec > 0 || myAlreadySubmitted) return;
 
     sweepStartRef.current = performance.now();
     needleDegRef.current = 0;
     setNeedleDeg(0);
 
     let rafId = 0;
+    const speed = state.speedMs;
+    const dir = state.direction;
+
     const step = (now: number) => {
       const elapsed = now - sweepStartRef.current;
-      const frac = elapsed / state.speedMs;
+      const frac = elapsed / speed;
       if (frac >= 1) {
-        needleDegRef.current = 360;
+        needleDegRef.current = 0;
         setNeedleDeg(0);
-        submitMyPress(true);
+        submitMyPressRef.current(true);
         return;
       }
-      const deg = state.direction === 1 ? frac * 360 : (1 - frac) * 360;
+      const deg = dir === 1 ? frac * 360 : (1 - frac) * 360;
       needleDegRef.current = deg;
       setNeedleDeg(deg);
       rafId = window.requestAnimationFrame(step);
@@ -262,61 +393,64 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
     rafId = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(rafId);
-  }, [ready, state?.round, state?.checkIndex, state?.roundActive, state?.submissions[mySeat], mySeat]);
+  }, [ready, state?.round, state?.checkIndex, state?.roundActive, countdownSec, myAlreadySubmitted]);
 
-  // Keyboard SPACE / ENTER support for instant reflex strikes
+  // Keyboard SPACE / ENTER support
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.code === 'Space' || e.code === 'Enter') {
         const tag = (e.target as HTMLElement)?.tagName;
         if (tag === 'INPUT' || tag === 'TEXTAREA') return;
         e.preventDefault();
-        submitMyPress(false);
+        submitMyPressRef.current(false);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [submitMyPress]);
+  }, []);
 
   // Pit Bot response (Seat 1)
   useEffect(() => {
     if (!pvp.isBot || !ready || !state || !state.roundActive || finishedRef.current) return;
+    if (countdownSec > 0) return;
     if (state.submissions[0] === null || state.submissions[1] !== null) return;
 
     const t = window.setTimeout(() => {
-      if (finishedRef.current) return;
+      const latest = stateRef.current;
+      if (finishedRef.current || !latest || !latest.roundActive || !latest.submissions[0]) return;
       const r = Math.random();
       const botSub: CheckSubmission =
         r < 0.34
-          ? { kind: 'perfect', points: POINTS_PERFECT, pressedDeg: state.bullseyeCenterDeg }
+          ? { kind: 'perfect', points: POINTS_PERFECT, pressedDeg: latest.bullseyeCenterDeg }
           : r < 0.82
-          ? { kind: 'good', points: POINTS_GOOD, pressedDeg: state.zoneCenterDeg }
+          ? { kind: 'good', points: POINTS_GOOD, pressedDeg: latest.zoneCenterDeg }
           : { kind: 'miss', points: 0, pressedDeg: null };
-      resolveBothSubmissions(state, state.submissions[0]!, botSub);
+      resolveBothSubmissions(latest, latest.submissions[0], botSub);
     }, 340);
     return () => window.clearTimeout(t);
-  }, [pvp.isBot, ready, state, resolveBothSubmissions]);
+  }, [pvp.isBot, ready, state?.round, state?.checkIndex, state?.submissions[0], state?.submissions[1], countdownSec, resolveBothSubmissions]);
 
-  // Auto-start next round after 2.6s when a round finishes (no manual click!)
+  // Auto-start next round after 2.6s when a round finishes
   useEffect(() => {
     if (!ready || !state || state.roundActive || finishedRef.current) return;
     if (state.roundWins[0] >= TARGET_ROUNDS || state.roundWins[1] >= TARGET_ROUNDS) return;
     if (mySeat !== 0) return;
 
     const t = window.setTimeout(() => {
-      if (finishedRef.current) return;
-      const nextR = state.round + 1;
+      const latest = stateRef.current;
+      if (finishedRef.current || !latest || latest.roundActive) return;
+      const nextR = latest.round + 1;
       const nextDial = generateNextCheck(0, 1);
       sound.rollSelect();
       void commitState({
         round: nextR,
-        roundWins: state.roundWins,
+        roundWins: latest.roundWins,
         points: [0, 0],
         checkIndex: 1,
         ...nextDial,
         submissions: [null, null],
         roundActive: true,
-        banner: `Round ${nextR} · First to ${TARGET_POINTS} pts! Press SPACE or click Strike.`,
+        banner: `Round ${nextR} · Get ready! First to ${TARGET_POINTS} pts wins the round.`,
       });
     }, 2600);
     return () => window.clearTimeout(t);
@@ -334,10 +468,11 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const oppPts = state.points[oppSeat];
   const myWins = state.roundWins[mySeat];
   const oppWins = state.roundWins[oppSeat];
-  const mySub = state.submissions[mySeat];
+  const mySub =
+    localSubState?.key === curCheckKey ? localSubState.sub : state.submissions[mySeat];
   const lockedIn = mySub !== null;
+  const inCountdown = state.roundActive && countdownSec > 0;
 
-  // Tug-of-war power meter: 50% = neutral, shifts left/right with point lead
   const diff = myPts - oppPts;
   const tugPct = Math.max(8, Math.min(92, 50 + (diff / TARGET_POINTS) * 42));
 
@@ -358,7 +493,11 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     state.bullseyeCenterDeg - SMALL_HALF_DEG,
     state.bullseyeCenterDeg + SMALL_HALF_DEG
   );
-  const displayNeedleDeg = lockedIn && mySub?.pressedDeg !== null ? mySub.pressedDeg : needleDeg;
+  const displayNeedleDeg = inCountdown
+    ? 0
+    : lockedIn && mySub?.pressedDeg !== null
+    ? mySub.pressedDeg
+    : needleDeg;
   const needleTip = polarToCartesian(cx, cy, radius + 12, displayNeedleDeg);
   const needleBase = polarToCartesian(cx, cy, 24, displayNeedleDeg);
 
@@ -375,8 +514,10 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       {/* TOP STATUS BAR */}
       <div className="game-status-bar">
         <div className="status-pill">
-          <span className={`status-dot ${state.roundActive && !lockedIn ? 'turn-player' : 'turn-ai'}`} />
-          <span>{state.banner}</span>
+          <span className={`status-dot ${state.roundActive && !lockedIn && !inCountdown ? 'turn-player' : 'turn-ai'}`} />
+          <span>
+            {inCountdown ? `Round ${state.round} starting in ${countdownSec}s...` : state.banner}
+          </span>
         </div>
         <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
           <span className="elo-pill mono">Check #{state.checkIndex}</span>
@@ -386,7 +527,7 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         </div>
       </div>
 
-      {/* TUG-OF-WAR ARM WRESTLE STRENGTH METER */}
+      {/* TUG-OF-WAR STRENGTH METER */}
       <div
         style={{
           maxWidth: 560,
@@ -462,7 +603,7 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             position: 'relative',
             width: 260,
             height: 260,
-            cursor: state.roundActive && !lockedIn ? 'pointer' : 'default',
+            cursor: state.roundActive && !lockedIn && !inCountdown ? 'pointer' : 'default',
             userSelect: 'none',
             borderRadius: '50%',
             boxShadow:
@@ -477,7 +618,6 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
           }}
         >
           <svg viewBox="0 0 260 260" width="260" height="260" aria-hidden="true">
-            {/* Base Dark Ring */}
             <circle
               cx={cx}
               cy={cy}
@@ -487,7 +627,6 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
               strokeWidth="18"
             />
 
-            {/* Subtle tick marks */}
             {[0, 90, 180, 270].map((deg) => {
               const p1 = polarToCartesian(cx, cy, radius - 14, deg);
               const p2 = polarToCartesian(cx, cy, radius + 14, deg);
@@ -504,27 +643,25 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
               );
             })}
 
-            {/* MEDIUM ZONE (Good · +5 pts) */}
             <path
               d={mediumArc}
               fill="none"
               stroke="#84CC16"
               strokeWidth="18"
               strokeLinecap="butt"
-              opacity="0.9"
+              opacity={inCountdown ? 0.35 : 0.9}
             />
 
-            {/* SMALL INNER ZONE (Perfect · +12 pts) */}
             <path
               d={bullseyeArc}
               fill="none"
               stroke="#FFE600"
               strokeWidth="22"
               strokeLinecap="butt"
+              opacity={inCountdown ? 0.4 : 1}
               style={{ filter: 'drop-shadow(0 0 8px rgba(255, 230, 0, 0.9))' }}
             />
 
-            {/* ROTATING NEEDLE */}
             <line
               x1={needleBase.x}
               y1={needleBase.y}
@@ -544,11 +681,10 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
               style={{ filter: 'drop-shadow(0 0 6px rgba(255,255,255,0.8))' }}
             />
 
-            {/* Center Hub */}
-            <circle cx={cx} cy={cy} r="36" fill="#14161E" stroke="#323646" strokeWidth="2.5" />
+            <circle cx={cx} cy={cy} r="40" fill="#14161E" stroke={inCountdown ? '#C8FF2E' : '#323646'} strokeWidth="2.5" />
           </svg>
 
-          {/* Center Emblem / Feedback */}
+          {/* Center Emblem / 4s Countdown */}
           <div
             style={{
               position: 'absolute',
@@ -560,18 +696,31 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
               pointerEvents: 'none',
             }}
           >
-            <span style={{ fontSize: '1.45rem', lineHeight: 1 }}>
-              {flashKind === 'perfect'
-                ? '⚡'
-                : flashKind === 'good'
-                ? '💪'
-                : flashKind === 'miss'
-                ? '✖'
-                : '💪'}
-            </span>
-            <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--ink-3)', marginTop: 3 }}>
-              {state.direction === 1 ? '↻ CW' : '↺ CCW'}
-            </span>
+            {inCountdown ? (
+              <>
+                <span style={{ fontSize: '0.58rem', fontWeight: 800, letterSpacing: '0.08em', color: 'var(--ink-3)', textTransform: 'uppercase' }}>
+                  STARTING IN
+                </span>
+                <span className="mono" style={{ fontSize: '2rem', fontWeight: 900, color: '#C8FF2E', lineHeight: 1.05 }}>
+                  {countdownSec}
+                </span>
+              </>
+            ) : (
+              <>
+                <span style={{ fontSize: '1.45rem', lineHeight: 1 }}>
+                  {flashKind === 'perfect'
+                    ? '⚡'
+                    : flashKind === 'good'
+                    ? '💪'
+                    : flashKind === 'miss'
+                    ? '✖'
+                    : '💪'}
+                </span>
+                <span className="mono" style={{ fontSize: '0.68rem', fontWeight: 800, color: 'var(--ink-3)', marginTop: 3 }}>
+                  {state.direction === 1 ? '↻ CW' : '↺ CCW'}
+                </span>
+              </>
+            )}
           </div>
         </div>
 
@@ -579,12 +728,14 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         <button
           type="button"
           className="btn btn-primary"
-          disabled={!state.roundActive || lockedIn}
+          disabled={!state.roundActive || lockedIn || inCountdown}
           onClick={() => submitMyPress(false)}
-          style={{ minWidth: 220, fontSize: '0.96rem', padding: '12px 24px' }}
+          style={{ minWidth: 230, fontSize: '0.96rem', padding: '12px 24px' }}
         >
           {!state.roundActive
             ? `Starting Round ${state.round + 1}...`
+            : inCountdown
+            ? `Starting in ${countdownSec}s...`
             : lockedIn
             ? mySub.kind === 'perfect'
               ? `⚡ PERFECT (+${POINTS_PERFECT}) · Waiting...`
