@@ -586,15 +586,8 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         )}
       </div>
 
-      {/* BOTTOM (50% / 50% side-by-side, 28px gap): Left = YOU, Right = OPPONENT */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'repeat(2, minmax(0, 1fr))',
-          gap: 28,
-          alignItems: 'stretch',
-        }}
-      >
+      {/* BOTTOM (50% / 50% side-by-side on desktop, stacked on mobile): Left = YOU, Right = OPPONENT */}
+      <div className="blackjack-seats-grid">
         {/* LEFT (YOU) */}
         <div
           style={{

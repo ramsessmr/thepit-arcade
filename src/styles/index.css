@@ -567,7 +567,7 @@ input:focus-visible,
 
 .nav-tabs {
   display: flex;
-  align-items: center;
+  align-items: stretch;
   gap: 4px;
   background: var(--surface);
   border: 1px solid var(--border);
@@ -578,11 +578,14 @@ input:focus-visible,
 .nav-tab {
   display: inline-flex;
   align-items: center;
-  gap: 7px;
-  padding: 7px 14px;
+  justify-content: center;
+  gap: 6px;
+  padding: 8px 14px;
+  min-height: 38px;
   border-radius: 7px;
   font-size: 0.85rem;
   font-weight: 600;
+  white-space: nowrap;
   color: var(--ink-2);
   transition: background 0.14s ease, color 0.14s ease;
 }
@@ -1665,6 +1668,139 @@ input:focus-visible,
   border-color: #FEF08A !important;
   font-weight: 800 !important;
   box-shadow: 0 0 12px rgba(234, 179, 8, 0.38);
+}
+
+/* =========================================================
+   Responsive Layout Helpers & Mobile Polish (360px - 860px)
+   ========================================================= */
+html,
+body {
+  overflow-x: hidden;
+}
+
+.friends-main-split {
+  display: grid;
+  grid-template-columns: 1.35fr 0.85fr;
+  gap: 20px;
+  align-items: start;
+}
+
+.chess-layout-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 520px) minmax(220px, 1fr);
+  gap: 24px;
+  align-items: start;
+  justify-content: center;
+}
+
+.blackjack-seats-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 28px;
+  align-items: stretch;
+}
+
+.modal-card {
+  max-height: 92vh;
+  overflow-y: auto;
+}
+
+.remi-stand {
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 840px) {
+  .friends-main-split,
+  .chess-layout-grid {
+    grid-template-columns: 1fr;
+  }
+
+  .capsule-bar {
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .capsule-bar .nav-tabs {
+    order: 3;
+    width: 100%;
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .capsule-bar .nav-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .capsule-bar .nav-tab {
+    flex: 1 0 auto;
+    padding: 8px 10px;
+    font-size: 0.78rem;
+  }
+
+  .mini-xp-pill,
+  .brand-sub {
+    display: none;
+  }
+}
+
+@media (max-width: 680px) {
+  .blackjack-seats-grid {
+    grid-template-columns: 1fr;
+    gap: 14px;
+  }
+
+  .editorial-card,
+  .hero-left,
+  .rank-strip-card,
+  .game-surface {
+    padding: 18px 16px;
+  }
+
+  .elo-display-num {
+    font-size: 2rem;
+  }
+
+  .hero-cta-row {
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 10px;
+  }
+
+  .hero-cta-row .btn {
+    width: 100%;
+  }
+
+  .kbd-hint,
+  .dock-arrow {
+    display: none !important;
+  }
+
+  .dock-tile {
+    flex: 0 0 220px;
+    padding: 16px;
+  }
+
+  .modal-card {
+    padding: 20px 16px !important;
+    width: calc(100vw - 24px);
+  }
+
+  .shell-topbar-inner {
+    gap: 8px;
+  }
+
+  .shell-topbar-left,
+  .shell-topbar-right {
+    width: 100%;
+    justify-content: space-between;
+  }
+
+  .data-table th,
+  .data-table td {
+    padding: 10px 8px;
+    font-size: 0.8rem;
+  }
 }
 
 .name-anim-flame {

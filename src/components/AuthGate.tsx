@@ -56,7 +56,7 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onSignIn, onSignUp }) => {
         minHeight: '100vh',
         display: 'grid',
         placeItems: 'center',
-        padding: 24,
+        padding: 16,
       }}
     >
       <div
@@ -64,10 +64,9 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onSignIn, onSignUp }) => {
         style={{
           width: '100%',
           maxWidth: 430,
-          padding: 32,
           display: 'flex',
           flexDirection: 'column',
-          gap: 22,
+          gap: 20,
         }}
       >
         {/* Brand Header */}

@@ -211,8 +211,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))',
-          gap: 20,
+          gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))',
+          gap: 16,
         }}
       >
         <div className="editorial-card" style={{ display: 'flex', flexDirection: 'column', justifyContent: 'space-between', gap: 14 }}>
@@ -368,14 +368,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       )}
 
       {/* Main Split: Accepted Friends + Friend Ladder */}
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: '1.35fr 0.85fr',
-          gap: 20,
-          alignItems: 'start',
-        }}
-      >
+      <div className="friends-main-split">
         {/* Friends Roster */}
         <div className="editorial-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
           <div className="section-head" style={{ marginBottom: 4 }}>

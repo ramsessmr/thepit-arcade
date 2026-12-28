@@ -243,15 +243,7 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'grid',
-          gridTemplateColumns: 'minmax(0, 520px) minmax(220px, 1fr)',
-          gap: 24,
-          alignItems: 'start',
-          justifyContent: 'center',
-        }}
-      >
+      <div className="chess-layout-grid">
         <div
           aria-label="Live 1v1 Chessboard"
           style={{
