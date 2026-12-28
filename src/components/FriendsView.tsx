@@ -10,13 +10,14 @@ import {
 } from '../core/ranking';
 import {
   type CloudFriendRequestItem,
+  createCloudDuelInvite,
   deleteCloudFriendRequest,
   fetchCloudFriendsAndRequests,
   respondCloudFriendRequest,
   sendCloudFriendRequest,
 } from '../core/supabase';
 import type { GameModule } from '../core/types';
-import { GAMES, pickRandomGame } from '../games/registry';
+import { GAMES } from '../games/registry';
 import { sound } from '../core/sound';
 
 export interface ActiveDuelConfig {
@@ -32,11 +33,12 @@ export interface ActiveDuelConfig {
 interface FriendsViewProps {
   profile: PlayerProfile;
   onStartDuel: (duel: ActiveDuelConfig) => void;
+  onOpenDuelLobby: (inviteId: string) => void;
 }
 
 export const FriendsView: React.FC<FriendsViewProps> = ({
   profile,
-  onStartDuel,
+  onOpenDuelLobby,
 }) => {
   const [inputVal, setInputVal] = useState('');
   const [sending, setSending] = useState(false);
@@ -52,12 +54,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [duelTarget, setDuelTarget] = useState<FriendEntry | null>(null);
   const [duelMode, setDuelMode] = useState<DuelMode>('single');
   const [pickedGameId, setPickedGameId] = useState<string>(GAMES[0].id);
-  const [draftResult, setDraftResult] = useState<{
-    playerPick: GameModule;
-    friendPick: GameModule;
-    winner: GameModule;
-  } | null>(null);
-  const [blindGame, setBlindGame] = useState<GameModule | null>(null);
+  const [sendingDuel, setSendingDuel] = useState(false);
+  const [duelError, setDuelError] = useState<string | null>(null);
 
   const refreshFriends = async () => {
     setLoading(true);
@@ -168,84 +166,28 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     setDuelTarget(friend);
     setDuelMode('single');
     setPickedGameId(GAMES[0].id);
-    setDraftResult(null);
-    setBlindGame(null);
+    setDuelError(null);
   };
 
-  const handleLaunchDuel = () => {
-    if (!duelTarget) return;
-
-    if (duelMode === 'single') {
-      const chosen = GAMES.find((g) => g.id === pickedGameId) || pickRandomGame();
-      sound.rollSelect();
-      onStartDuel({
-        friend: duelTarget,
-        mode: 'single',
-        gamesQueue: [chosen],
-        currentIndex: 0,
-        playerScore: 0,
-        friendScore: 0,
-      });
-      setDuelTarget(null);
+  const handleLaunchDuel = async () => {
+    if (!duelTarget || sendingDuel) return;
+    setSendingDuel(true);
+    setDuelError(null);
+    const res = await createCloudDuelInvite(
+      profile.accountId,
+      duelTarget.id,
+      duelMode,
+      pickedGameId
+    );
+    setSendingDuel(false);
+    if (!res.ok || !res.invite) {
+      sound.error();
+      setDuelError(res.error || 'Could not send duel invite.');
       return;
     }
-
-    if (duelMode === 'bo3') {
-      const first = GAMES.find((g) => g.id === pickedGameId) || GAMES[0];
-      const second = pickRandomGame(first.id);
-      const third = pickRandomGame(second.id);
-      sound.rollSelect();
-      onStartDuel({
-        friend: duelTarget,
-        mode: 'bo3',
-        gamesQueue: [first, second, third],
-        currentIndex: 0,
-        playerScore: 0,
-        friendScore: 0,
-      });
-      setDuelTarget(null);
-      return;
-    }
-
-    if (duelMode === 'draft') {
-      if (!draftResult) {
-        sound.dice();
-        const playerPick = GAMES.find((g) => g.id === pickedGameId) || GAMES[0];
-        const friendPick = pickRandomGame(playerPick.id);
-        const winner = Math.random() < 0.5 ? playerPick : friendPick;
-        setDraftResult({ playerPick, friendPick, winner });
-        return;
-      }
-      sound.rollSelect();
-      onStartDuel({
-        friend: duelTarget,
-        mode: 'draft',
-        gamesQueue: [draftResult.winner],
-        currentIndex: 0,
-        playerScore: 0,
-        friendScore: 0,
-      });
-      setDuelTarget(null);
-      return;
-    }
-
-    if (duelMode === 'blind') {
-      if (!blindGame) {
-        sound.rollSelect();
-        setBlindGame(pickRandomGame());
-        return;
-      }
-      onStartDuel({
-        friend: duelTarget,
-        mode: 'blind',
-        gamesQueue: [blindGame],
-        currentIndex: 0,
-        playerScore: 0,
-        friendScore: 0,
-        blindRevealed: true,
-      });
-      setDuelTarget(null);
-    }
+    sound.rollSelect();
+    setDuelTarget(null);
+    onOpenDuelLobby(res.invite.id);
   };
 
   return (
@@ -659,8 +601,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   onClick={() => {
                     sound.click();
                     setDuelMode(m.id);
-                    setDraftResult(null);
-                    setBlindGame(null);
                   }}
                   style={{
                     padding: 12,
@@ -696,7 +636,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                       onClick={() => {
                         sound.click();
                         setPickedGameId(g.id);
-                        setDraftResult(null);
                       }}
                     >
                       {g.icon} {g.title}
@@ -706,50 +645,27 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </div>
             )}
 
-            {duelMode === 'draft' && draftResult && (
-              <div
-                style={{
-                  padding: 14,
-                  borderRadius: 11,
-                  background: 'var(--surface-subtle)',
-                  border: '1px solid var(--accent)',
-                  marginBottom: 16,
-                  fontSize: '0.86rem',
-                }}
-              >
-                <div>
-                  Your pick: <strong>{draftResult.playerPick.title}</strong> · {duelTarget.displayName}&apos;s pick:{' '}
-                  <strong>{draftResult.friendPick.title}</strong>
-                </div>
-                <div style={{ marginTop: 6, color: 'var(--accent)', fontWeight: 700 }}>
-                  Coin-Flip Winner: {draftResult.winner.icon} {draftResult.winner.title}
-                </div>
-              </div>
-            )}
-
             {duelMode === 'blind' && (
               <div
                 style={{
-                  padding: 18,
+                  padding: 16,
                   borderRadius: 12,
                   background: 'var(--surface-subtle)',
                   border: '1px solid var(--border)',
                   textAlign: 'center',
                   marginBottom: 16,
+                  color: 'var(--ink-2)',
+                  fontSize: '0.86rem',
                 }}
               >
-                {blindGame ? (
-                  <>
-                    <div style={{ fontSize: '2rem' }}>{blindGame.icon}</div>
-                    <div style={{ fontWeight: 800, fontSize: '1.1rem', color: 'var(--accent)' }}>
-                      Revealed: {blindGame.title}
-                    </div>
-                  </>
-                ) : (
-                  <div style={{ color: 'var(--ink-2)', fontSize: '0.88rem' }}>
-                    Mystery game locked in. Press Accept to reveal the arena!
-                  </div>
-                )}
+                <Dices size={18} style={{ color: 'var(--accent)', marginBottom: 4 }} />
+                <div>Mystery game will be revealed once both players click Ready in the Duel Lobby!</div>
+              </div>
+            )}
+
+            {duelError && (
+              <div style={{ marginBottom: 12, fontSize: '0.82rem', color: 'var(--danger)', fontWeight: 600 }}>
+                {duelError}
               </div>
             )}
 
@@ -757,21 +673,11 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               type="button"
               className="btn btn-primary"
               style={{ width: '100%' }}
-              onClick={handleLaunchDuel}
+              disabled={sendingDuel}
+              onClick={() => void handleLaunchDuel()}
             >
-              {duelMode === 'draft' && !draftResult ? (
-                <>
-                  <Dices size={16} /> Flip Coin &amp; Draft
-                </>
-              ) : duelMode === 'blind' && !blindGame ? (
-                <>
-                  <Dices size={16} /> Accept &amp; Reveal Game
-                </>
-              ) : (
-                <>
-                  <Swords size={16} /> Enter ThePit Duel
-                </>
-              )}
+              <Swords size={16} />
+              {sendingDuel ? 'Sending Invite...' : `Send Duel Invite to ${duelTarget.displayName}`}
             </button>
           </div>
         </div>

@@ -606,6 +606,159 @@ export async function cancelMatchmakingQueue(queueId: string): Promise<void> {
     .eq('status', 'searching');
 }
 
+export interface DuelParticipantInfo {
+  id: string;
+  displayName: string;
+  tag: string;
+  elo: number;
+  avatar: string;
+  frameId: string;
+  nameColorId: string;
+}
+
+export interface CloudDuelInvite {
+  id: string;
+  senderId: string;
+  receiverId: string;
+  mode: 'single' | 'bo3' | 'draft' | 'blind';
+  senderGameId: string;
+  receiverGameId: string | null;
+  finalGames: string[];
+  senderReady: boolean;
+  receiverReady: boolean;
+  status: 'pending' | 'lobby' | 'started' | 'declined' | 'cancelled';
+  createdAt: string;
+  sender?: DuelParticipantInfo;
+  receiver?: DuelParticipantInfo;
+}
+
+async function hydrateDuelInvites(rows: Record<string, unknown>[]): Promise<CloudDuelInvite[]> {
+  if (!supabase || rows.length === 0) return [];
+  const ids = Array.from(
+    new Set(rows.flatMap((r) => [r.sender_id as string, r.receiver_id as string]))
+  );
+  const { data: profiles } = await supabase
+    .from('profiles')
+    .select('id, display_name, tag, elo, customization')
+    .in('id', ids);
+
+  const byId = new Map<string, DuelParticipantInfo>();
+  for (const p of profiles || []) {
+    const cust = ((p.customization as Record<string, string>) || {});
+    byId.set(p.id as string, {
+      id: p.id as string,
+      displayName: (p.display_name as string) || 'Player',
+      tag: (p.tag as string) || '#0000',
+      elo: typeof p.elo === 'number' ? p.elo : 1000,
+      avatar: cust.avatar || 'TP',
+      frameId: cust.frameId || 'minimal',
+      nameColorId: cust.nameColorId || 'ink',
+    });
+  }
+
+  return rows.map((r) => ({
+    id: r.id as string,
+    senderId: r.sender_id as string,
+    receiverId: r.receiver_id as string,
+    mode: r.mode as CloudDuelInvite['mode'],
+    senderGameId: r.sender_game_id as string,
+    receiverGameId: (r.receiver_game_id as string | null) ?? null,
+    finalGames: Array.isArray(r.final_games) ? (r.final_games as string[]) : [],
+    senderReady: Boolean(r.sender_ready),
+    receiverReady: Boolean(r.receiver_ready),
+    status: r.status as CloudDuelInvite['status'],
+    createdAt: r.created_at as string,
+    sender: byId.get(r.sender_id as string),
+    receiver: byId.get(r.receiver_id as string),
+  }));
+}
+
+export async function createCloudDuelInvite(
+  senderId: string,
+  receiverId: string,
+  mode: 'single' | 'bo3' | 'draft' | 'blind',
+  senderGameId: string
+): Promise<{ ok: boolean; invite?: CloudDuelInvite; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Cloud database not configured.' };
+
+  // Cancel any stale pending/lobby invites from this sender to this receiver
+  await supabase
+    .from('duel_invites')
+    .update({ status: 'cancelled', updated_at: new Date().toISOString() })
+    .eq('sender_id', senderId)
+    .eq('receiver_id', receiverId)
+    .in('status', ['pending', 'lobby']);
+
+  const { data, error } = await supabase
+    .from('duel_invites')
+    .insert({
+      sender_id: senderId,
+      receiver_id: receiverId,
+      mode,
+      sender_game_id: senderGameId,
+      status: 'pending',
+    })
+    .select('*')
+    .single();
+
+  if (error || !data) return { ok: false, error: error?.message || 'Failed to send duel invite.' };
+  const hydrated = await hydrateDuelInvites([data as Record<string, unknown>]);
+  return { ok: true, invite: hydrated[0] };
+}
+
+export async function fetchPendingIncomingDuels(userId: string): Promise<CloudDuelInvite[]> {
+  if (!supabase) return [];
+  const cutoff = new Date(Date.now() - 10 * 60 * 1000).toISOString();
+  const { data, error } = await supabase
+    .from('duel_invites')
+    .select('*')
+    .eq('receiver_id', userId)
+    .eq('status', 'pending')
+    .gte('created_at', cutoff)
+    .order('created_at', { ascending: false })
+    .limit(5);
+
+  if (error || !data) return [];
+  return hydrateDuelInvites(data as Record<string, unknown>[]);
+}
+
+export async function fetchCloudDuelInviteById(inviteId: string): Promise<CloudDuelInvite | null> {
+  if (!supabase) return null;
+  const { data, error } = await supabase
+    .from('duel_invites')
+    .select('*')
+    .eq('id', inviteId)
+    .maybeSingle();
+
+  if (error || !data) return null;
+  const hydrated = await hydrateDuelInvites([data as Record<string, unknown>]);
+  return hydrated[0] || null;
+}
+
+export async function updateCloudDuelInvite(
+  inviteId: string,
+  patch: {
+    status?: CloudDuelInvite['status'];
+    senderGameId?: string;
+    receiverGameId?: string | null;
+    senderReady?: boolean;
+    receiverReady?: boolean;
+    finalGames?: string[];
+  }
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Not configured' };
+  const body: Record<string, unknown> = { updated_at: new Date().toISOString() };
+  if (patch.status !== undefined) body.status = patch.status;
+  if (patch.senderGameId !== undefined) body.sender_game_id = patch.senderGameId;
+  if (patch.receiverGameId !== undefined) body.receiver_game_id = patch.receiverGameId;
+  if (patch.senderReady !== undefined) body.sender_ready = patch.senderReady;
+  if (patch.receiverReady !== undefined) body.receiver_ready = patch.receiverReady;
+  if (patch.finalGames !== undefined) body.final_games = patch.finalGames;
+
+  const { error } = await supabase.from('duel_invites').update(body).eq('id', inviteId);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
 export async function respondCloudFriendRequest(
   requestId: string,
   status: 'accepted' | 'denied'

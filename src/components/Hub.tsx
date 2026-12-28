@@ -51,6 +51,7 @@ interface HubProps {
   onLaunchGame: (game: GameModule) => void;
   onPlayRandomPreview: () => void;
   onStartDuel: (duel: ActiveDuelConfig) => void;
+  onOpenDuelLobby: (inviteId: string) => void;
   onAddFriend: (friend: FriendEntry) => void;
   onRemoveFriend: (friendId: string) => void;
   onToggleSound: () => void;
@@ -74,6 +75,7 @@ export const Hub: React.FC<HubProps> = ({
   onLaunchGame,
   onPlayRandomPreview,
   onStartDuel,
+  onOpenDuelLobby,
   onAddFriend,
   onRemoveFriend,
   onToggleSound,
@@ -343,6 +345,7 @@ export const Hub: React.FC<HubProps> = ({
         <FriendsView
           profile={profile}
           onStartDuel={onStartDuel}
+          onOpenDuelLobby={onOpenDuelLobby}
         />
       ) : activeTab === 'leaderboards' ? (
         <LeaderboardView profile={profile} allAccounts={leaderboardPool} />

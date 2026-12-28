@@ -14,15 +14,18 @@ import {
 } from './core/ranking';
 import {
   claimCloudDevRole,
+  type CloudDuelInvite,
   type CloudProfileRow,
   fetchCloudLeaderboard,
   fetchCurrentCloudSession,
+  fetchPendingIncomingDuels,
   type MatchmakingOpponent,
   rowToPlayerProfile,
   signInWithEmail,
   signOutCloud,
   signUpWithEmail,
   syncProfileToCloud,
+  updateCloudDuelInvite,
 } from './core/supabase';
 import { sound } from './core/sound';
 import { GAMES, pickRandomGame } from './games/registry';
@@ -31,6 +34,7 @@ import { Hub } from './components/Hub';
 import { GameShell } from './components/GameShell';
 import { RouletteModal } from './components/RouletteModal';
 import { MatchmakingModal } from './components/MatchmakingModal';
+import { DuelLobbyModal } from './components/DuelLobbyModal';
 import { MatchSummaryModal } from './components/MatchSummaryModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SupportModal } from './components/SupportModal';
@@ -113,6 +117,9 @@ export const App: React.FC = () => {
 
   const [activeGame, setActiveGame] = useState<GameModule | null>(null);
   const [activeDuel, setActiveDuel] = useState<ActiveDuelConfig | null>(null);
+  const [activeDuelInviteId, setActiveDuelInviteId] = useState<string | null>(null);
+  const [incomingDuels, setIncomingDuels] = useState<CloudDuelInvite[]>([]);
+  const seenDuelIdsRef = useRef<Set<string>>(new Set());
   const [searchingGame, setSearchingGame] = useState<GameModule | null>(null);
   const [matchedOpponent, setMatchedOpponent] = useState<MatchmakingOpponent | null>(null);
   const [sessionKey, setSessionKey] = useState(0);
@@ -185,6 +192,29 @@ export const App: React.FC = () => {
     }, 400);
     return () => window.clearTimeout(t);
   }, [profile]);
+
+  // Poll Supabase for incoming real-player duel invites (every 2.5s while in Hub)
+  useEffect(() => {
+    if (!profile || activeGame || activeDuelInviteId) return;
+    let active = true;
+    const check = async () => {
+      const list = await fetchPendingIncomingDuels(profile.accountId);
+      if (!active) return;
+      for (const inv of list) {
+        if (!seenDuelIdsRef.current.has(inv.id)) {
+          seenDuelIdsRef.current.add(inv.id);
+          sound.rollSelect();
+        }
+      }
+      setIncomingDuels(list);
+    };
+    void check();
+    const interval = window.setInterval(() => void check(), 2500);
+    return () => {
+      active = false;
+      window.clearInterval(interval);
+    };
+  }, [profile?.accountId, activeGame, activeDuelInviteId]);
 
   const updateProfile = (updater: (p: PlayerProfile) => PlayerProfile) => {
     setProfile((prev) => {
@@ -409,7 +439,21 @@ export const App: React.FC = () => {
   };
 
   const handleStartDuel = (duel: ActiveDuelConfig) => {
+    setActiveDuelInviteId(null);
     launchGame(duel.gamesQueue[duel.currentIndex], duel, null);
+  };
+
+  const handleAcceptIncomingDuel = async (invite: CloudDuelInvite) => {
+    sound.rollSelect();
+    await updateCloudDuelInvite(invite.id, { status: 'lobby' });
+    setIncomingDuels((prev) => prev.filter((i) => i.id !== invite.id));
+    setActiveDuelInviteId(invite.id);
+  };
+
+  const handleDeclineIncomingDuel = async (inviteId: string) => {
+    sound.click();
+    await updateCloudDuelInvite(inviteId, { status: 'declined' });
+    setIncomingDuels((prev) => prev.filter((i) => i.id !== inviteId));
   };
 
   const handleGameFinish = (result: GameResult, eloPenaltyMultiplier = 1) => {
@@ -595,6 +639,7 @@ export const App: React.FC = () => {
               setRouletteMode('preview');
             }}
             onStartDuel={handleStartDuel}
+            onOpenDuelLobby={(inviteId) => setActiveDuelInviteId(inviteId)}
             onAddFriend={handleAddFriend}
             onRemoveFriend={handleRemoveFriend}
             onToggleSound={handleToggleSound}
@@ -629,6 +674,76 @@ export const App: React.FC = () => {
           onMatched={(opponent) => launchGame(searchingGame, null, opponent)}
           onCancel={() => setSearchingGame(null)}
         />
+      )}
+
+      {activeDuelInviteId && (
+        <DuelLobbyModal
+          inviteId={activeDuelInviteId}
+          profile={profile}
+          onStartDuel={handleStartDuel}
+          onClose={() => setActiveDuelInviteId(null)}
+        />
+      )}
+
+      {/* Floating Incoming Duel Notification Banner */}
+      {!activeGame && !activeDuelInviteId && incomingDuels.length > 0 && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 20,
+            right: 20,
+            zIndex: 1200,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            maxWidth: 380,
+            width: 'calc(100vw - 32px)',
+          }}
+        >
+          {incomingDuels.map((inv) => (
+            <div
+              key={inv.id}
+              className="editorial-card"
+              style={{
+                padding: '16px 18px',
+                borderColor: 'var(--accent)',
+                boxShadow: '0 12px 32px rgba(0, 0, 0, 0.55)',
+                background: 'var(--surface)',
+              }}
+            >
+              <div style={{ fontSize: '0.72rem', color: 'var(--accent)', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                ⚔️ Incoming 1v1 Duel Challenge
+              </div>
+              <div style={{ fontWeight: 800, fontSize: '1rem', marginTop: 4 }}>
+                {inv.sender?.displayName || 'Friend'}{' '}
+                <span className="mono" style={{ fontSize: '0.82rem', color: 'var(--accent)' }}>
+                  {inv.sender?.tag || ''}
+                </span>
+              </div>
+              <div style={{ fontSize: '0.82rem', color: 'var(--ink-2)', marginTop: 2, marginBottom: 12 }}>
+                Mode: <strong style={{ textTransform: 'uppercase' }}>{inv.mode}</strong> ·{' '}
+                <span className="mono">{inv.sender?.elo ?? 1000} ELO</span>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ flex: 1 }}
+                  onClick={() => void handleAcceptIncomingDuel(inv)}
+                >
+                  Accept &amp; Ready
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => void handleDeclineIncomingDuel(inv.id)}
+                >
+                  Decline
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
       )}
 
       {activeGame && matchEnd && (
