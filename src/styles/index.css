@@ -2025,7 +2025,7 @@ body {
   display: flex;
   flex-direction: column;
   gap: 18px;
-  overflow: hidden;
+  overflow: visible !important;
 }
 
 /* Opponent Top Row */
@@ -2509,11 +2509,12 @@ body {
   display: flex;
   align-items: flex-end;
   justify-content: center;
-  padding: 26px 14px 14px;
-  min-height: 172px;
-  max-width: 100%;
-  overflow-x: auto;
-  overflow-y: visible;
+  flex-wrap: wrap;
+  row-gap: 14px;
+  padding: 28px 18px 18px;
+  min-height: 176px;
+  width: 100%;
+  overflow: visible;
 }
 
 .uno-fan-slot {
@@ -2522,9 +2523,18 @@ body {
   transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1), z-index 0.01s;
 }
 
-.uno-fan-slot.is-playable:hover {
-  transform: translateY(-24px) rotate(0deg) scale(1.08) !important;
+.uno-fan-slot:hover,
+.uno-fan-slot:focus-within,
+.uno-fan-slot:active {
+  transform: translateY(-20px) rotate(0deg) scale(1.06) !important;
   z-index: 60 !important;
+}
+
+.uno-fan-slot.is-playable:hover,
+.uno-fan-slot.is-playable:focus-within,
+.uno-fan-slot.is-playable:active {
+  transform: translateY(-28px) rotate(0deg) scale(1.09) !important;
+  z-index: 70 !important;
 }
 
 .uno-hand-caption {

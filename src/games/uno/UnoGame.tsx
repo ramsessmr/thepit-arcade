@@ -788,12 +788,12 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     });
   };
 
-  // Fan layout math for opponent cards & player hand
+  // Fan layout math for opponent cards & player hand (cleanly spread, zero scrollbars)
   const visibleOppCards = Math.min(6, oppHandCount);
   const handCount = myHand.length;
-  const maxSpreadDeg = Math.min(26, Math.max(8, handCount * 3.2));
+  const maxSpreadDeg = Math.min(20, Math.max(6, handCount * 2.4));
   const overlapPx =
-    handCount <= 5 ? -10 : handCount <= 8 ? -18 : handCount <= 11 ? -28 : -36;
+    handCount <= 6 ? -8 : handCount <= 9 ? -16 : handCount <= 12 ? -24 : -30;
 
   const turnPrompt = isMyTurn
     ? state.hasDrawnThisTurn
