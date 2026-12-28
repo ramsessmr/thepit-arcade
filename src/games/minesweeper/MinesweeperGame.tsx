@@ -168,21 +168,59 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
   const [flagMode, setFlagMode] = useState(false);
   const [localFlags, setLocalFlags] = useState<Set<string>>(() => new Set());
-  const [elapsedSec, setElapsedSec] = useState(0);
+  const [moveSecondsLeft, setMoveSecondsLeft] = useState(30);
   const finishedRef = useRef(false);
+  const timeoutHandledRef = useRef<string>('');
 
-  // Classic round timer (000 -> 999)
+  // Reset 30-second countdown on every new move or new round
   useEffect(() => {
-    if (!state?.roundActive || !state?.minesGenerated) return;
+    setMoveSecondsLeft(30);
+  }, [state?.round, state?.turnNumber]);
+
+  // 30s per-move countdown (pauses while waiting for opponent)
+  useEffect(() => {
+    if (!ready || !state || !state.roundActive || finishedRef.current) return;
+    const myMoved = !state.minesGenerated
+      ? state.firstClicks[pvp.mySeat] !== null
+      : state.pendingHit[pvp.mySeat] !== null;
+    if (myMoved) return;
+
     const id = window.setInterval(() => {
-      setElapsedSec((s) => Math.min(999, s + 1));
+      setMoveSecondsLeft((prev) => {
+        if (prev <= 1) {
+          const key = `${state.round}-${state.turnNumber}`;
+          if (timeoutHandledRef.current !== key) {
+            timeoutHandledRef.current = key;
+            const oppSeatIdx: 0 | 1 = pvp.mySeat === 0 ? 1 : 0;
+            const nextScores: [number, number] = [...state.scores] as [number, number];
+            nextScores[oppSeatIdx] += 1;
+            const banner = `⏰ ${pvp.myName} ran out of time (30s) on Move #${state.turnNumber}! ${pvp.opponentName} wins Round ${state.round}.`;
+            const roundFinishedState: MinesweeperPvpState = {
+              ...state,
+              scores: nextScores,
+              pendingHit: [null, null],
+              roundActive: false,
+              banner,
+            };
+            sound.error();
+            if (nextScores[oppSeatIdx] >= 2) {
+              const reason = `${pvp.myName} timed out (30s) — ${pvp.opponentName} wins Minesweeper (${nextScores[oppSeatIdx]}–${nextScores[pvp.mySeat]}).`;
+              void commitState(roundFinishedState, { winnerSeat: oppSeatIdx, reason });
+              if (!finishedRef.current) {
+                finishedRef.current = true;
+                window.setTimeout(() => onFinish({ outcome: 'loss', reason }), 550);
+              }
+            } else {
+              void commitState(roundFinishedState);
+            }
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
     }, 1000);
     return () => window.clearInterval(id);
-  }, [state?.roundActive, state?.minesGenerated, state?.round]);
-
-  useEffect(() => {
-    setElapsedSec(0);
-  }, [state?.round]);
+  }, [ready, state, pvp.mySeat, pvp.myName, pvp.opponentName, commitState, onFinish]);
 
   const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
     if (finishedRef.current) return;
@@ -551,8 +589,16 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                 {faceIcon}
               </div>
 
-              <div className="ms-led-box mono" title="Round Timer (seconds)">
-                {formatLed3(elapsedSec)}
+              <div
+                className="ms-led-box mono"
+                title="Move Timer (30s per move)"
+                style={
+                  moveSecondsLeft <= 7 && state.roundActive && !iAlreadyMoved
+                    ? { color: '#FF5C5C', textShadow: '0 0 12px rgba(255, 60, 60, 0.95)' }
+                    : undefined
+                }
+              >
+                {formatLed3(moveSecondsLeft)}
               </div>
             </div>
 
