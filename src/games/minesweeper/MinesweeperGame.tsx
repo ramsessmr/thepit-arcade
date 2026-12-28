@@ -165,6 +165,99 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     }
   }, [state?.round]);
 
+  // Optional Pit Bot synchronized move (Seat 1 responds as soon as Seat 0 locks in a move)
+  useEffect(() => {
+    if (
+      !pvp.isBot ||
+      !ready ||
+      !state ||
+      !state.roundActive ||
+      state.pendingHit[0] === null ||
+      state.pendingHit[1] !== null ||
+      finishedRef.current
+    ) {
+      return;
+    }
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      const botGrid = state.grids[1];
+      const hidden: Array<[number, number]> = [];
+      for (let r = 0; r < SIZE; r++) {
+        for (let c = 0; c < SIZE; c++) {
+          if (!botGrid[r][c].revealed) hidden.push([r, c]);
+        }
+      }
+      if (hidden.length === 0) return;
+      const [br, bc] = hidden[Math.floor(Math.random() * hidden.length)];
+      const botHit = botGrid[br][bc].hasMine;
+      const nextBotGrid = botHit ? revealAllMines(botGrid) : floodReveal(botGrid, br, bc);
+      const nextGrids: [MineCell[][], MineCell[][]] = [state.grids[0], nextBotGrid];
+
+      const s0Hit = Boolean(state.pendingHit[0]);
+      const s1Hit = botHit;
+      const s0Cleared = !s0Hit && countRevealedSafe(nextGrids[0]) >= SAFE_TOTAL;
+      const s1Cleared = !s1Hit && countRevealedSafe(nextGrids[1]) >= SAFE_TOTAL;
+      const nextScores: [number, number] = [...state.scores] as [number, number];
+
+      let roundOutcome: 'continue' | 'draw' | 0 | 1 = 'continue';
+      let banner = '';
+      if (s0Hit && s1Hit) {
+        roundOutcome = 'draw';
+        banner = `🤝 Round ${state.round} Draw! Both hit a mine on Move #${state.turnNumber}.`;
+      } else if (s0Hit && !s1Hit) {
+        roundOutcome = 1;
+        nextScores[1] += 1;
+        banner = `💥 You hit a mine while Pit Bot survived Move #${state.turnNumber}.`;
+      } else if (!s0Hit && s1Hit) {
+        roundOutcome = 0;
+        nextScores[0] += 1;
+        banner = `🎯 Pit Bot hit a mine on Move #${state.turnNumber}! You win the round.`;
+      } else if (s0Cleared && s1Cleared) {
+        roundOutcome = 'draw';
+        banner = `🤝 Round ${state.round} Draw! Both cleared all safe tiles.`;
+      } else if (s0Cleared) {
+        roundOutcome = 0;
+        nextScores[0] += 1;
+        banner = `🏆 You cleared all 30 safe tiles!`;
+      } else if (s1Cleared) {
+        roundOutcome = 1;
+        nextScores[1] += 1;
+        banner = `Pit Bot cleared all 30 safe tiles.`;
+      }
+
+      if (roundOutcome === 'continue') {
+        const nextTurn = state.turnNumber + 1;
+        void commitState({
+          ...state,
+          grids: nextGrids,
+          pendingHit: [null, null],
+          turnNumber: nextTurn,
+          banner: `Round ${state.round} · Move #${nextTurn} — pick 1 tile.`,
+        });
+        return;
+      }
+
+      const roundFinishedState: MinesweeperPvpState = {
+        ...state,
+        grids: nextGrids,
+        scores: nextScores,
+        pendingHit: [null, null],
+        roundActive: false,
+        banner,
+      };
+      if (nextScores[0] >= 2 || nextScores[1] >= 2) {
+        const winnerSeat: 0 | 1 = nextScores[0] >= 2 ? 0 : 1;
+        void commitState(roundFinishedState, {
+          winnerSeat,
+          reason: `Minesweeper 1v1 finished (${nextScores[winnerSeat]}–${nextScores[1 - winnerSeat]}).`,
+        });
+      } else {
+        void commitState(roundFinishedState);
+      }
+    }, 560);
+    return () => window.clearTimeout(t);
+  }, [pvp.isBot, ready, state]);
+
   if (!ready || !state) {
     return (
       <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>

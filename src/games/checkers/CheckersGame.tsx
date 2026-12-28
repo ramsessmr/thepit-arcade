@@ -150,6 +150,42 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     return myMoves.filter((m) => m.fromR === selected.r && m.fromC === selected.c);
   }, [myMoves, selected]);
 
+  // Optional Pit Bot turn (Seat 1)
+  useEffect(() => {
+    if (!pvp.isBot || !ready || !state || state.turnSeat !== 1 || finishedRef.current) return;
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      const moves = state.chainPiece
+        ? getPieceCaptures(state.board, state.chainPiece.r, state.chainPiece.c)
+        : getAllMoves(state.board, 1);
+      if (moves.length === 0) {
+        void commitState(state, { winnerSeat: 0, reason: 'Pit Bot has no legal moves left!' });
+        return;
+      }
+      const chosen = moves[Math.floor(Math.random() * moves.length)];
+      sound.move();
+      const { next, promoted } = applyCheckersMove(state.board, chosen);
+      if (chosen.captured && !promoted) {
+        const more = getPieceCaptures(next, chosen.toR, chosen.toC);
+        if (more.length > 0) {
+          void commitState({ board: next, turnSeat: 1, chainPiece: { r: chosen.toR, c: chosen.toC } });
+          return;
+        }
+      }
+      const oppLegal = getAllMoves(next, 0);
+      const { s0 } = countPieces(next);
+      if (s0 === 0 || oppLegal.length === 0) {
+        void commitState(
+          { board: next, turnSeat: 0, chainPiece: null },
+          { winnerSeat: 1, reason: 'Pit Bot captured or blocked all your pieces.' }
+        );
+        return;
+      }
+      void commitState({ board: next, turnSeat: 0, chainPiece: null });
+    }, 480);
+    return () => window.clearTimeout(t);
+  }, [pvp.isBot, ready, state]);
+
   const handleSquareClick = (r: number, c: number) => {
     if (!state || !isMyTurn) return;
 

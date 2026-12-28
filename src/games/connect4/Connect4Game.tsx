@@ -85,6 +85,65 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
   const isMyTurn = ready && state?.turnSeat === pvp.mySeat && !state.roundOverMsg && !finishedRef.current;
 
+  // Optional Pit Bot turn (Seat 1 = Disc 2)
+  useEffect(() => {
+    if (!pvp.isBot || !ready || !state || state.turnSeat !== 1 || state.roundOverMsg || finishedRef.current) return;
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      const validCols = [3, 2, 4, 1, 5, 0, 6].filter((c) => state.board[0][c] === 0);
+      if (validCols.length === 0) return;
+
+      // Win immediately if possible, else block player win, else prefer center
+      let chosenCol = validCols[0];
+      for (const c of validCols) {
+        const r = getDropRow(state.board, c);
+        const test = state.board.map((row) => [...row]);
+        test[r][c] = 2;
+        if (findWinningCells(test, 2)) {
+          chosenCol = c;
+          break;
+        }
+      }
+      if (chosenCol === validCols[0]) {
+        for (const c of validCols) {
+          const r = getDropRow(state.board, c);
+          const test = state.board.map((row) => [...row]);
+          test[r][c] = 1;
+          if (findWinningCells(test, 1)) {
+            chosenCol = c;
+            break;
+          }
+        }
+      }
+
+      const r = getDropRow(state.board, chosenCol);
+      const nextBoard = state.board.map((row) => [...row]);
+      nextBoard[r][chosenCol] = 2;
+      sound.move();
+
+      const win = findWinningCells(nextBoard, 2);
+      if (win) {
+        const nextScores: [number, number] = [state.scores[0], state.scores[1] + 1];
+        const msg = `Pit Bot won Round ${state.round}.`;
+        if (nextScores[1] >= 2) {
+          void commitState(
+            { ...state, board: nextBoard, scores: nextScores, winLine: win, roundOverMsg: msg },
+            { winnerSeat: 1, reason: `Pit Bot won Connect 4 series (${nextScores[1]}–${nextScores[0]}).` }
+          );
+        } else {
+          void commitState({ ...state, board: nextBoard, scores: nextScores, winLine: win, roundOverMsg: msg });
+        }
+        return;
+      }
+      if (isBoardFull(nextBoard)) {
+        void commitState({ ...state, board: nextBoard, winLine: [], roundOverMsg: `Round ${state.round} draw — board full.` });
+        return;
+      }
+      void commitState({ ...state, board: nextBoard, turnSeat: 0, winLine: [], roundOverMsg: null });
+    }, 460);
+    return () => window.clearTimeout(t);
+  }, [pvp.isBot, ready, state]);
+
   const handleDrop = (col: number) => {
     if (!state || !isMyTurn) return;
     const r = getDropRow(state.board, col);

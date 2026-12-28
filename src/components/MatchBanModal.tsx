@@ -36,7 +36,8 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
   opponent,
   onResolved,
 }) => {
-  const isP1 = profile.accountId <= opponent.id;
+  const isBot = opponent.id === 'bot-pit-001';
+  const isP1 = isBot ? true : profile.accountId <= opponent.id;
   const player1Id = isP1 ? profile.accountId : opponent.id;
   const player2Id = isP1 ? opponent.id : profile.accountId;
 
@@ -70,7 +71,7 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
     setChosenGame(winner);
     setPhase('spinning');
 
-    if (supabase) {
+    if (!isBot && supabase) {
       void supabase
         .from('match_bans')
         .update({ resolved_game_id: winner.id, updated_at: new Date().toISOString() })
@@ -101,9 +102,20 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
 
   useEffect(() => {
     let active = true;
+    let botBanTimer: number | null = null;
 
-    // Ensure ban row exists
-    if (supabase && isP1) {
+    if (isBot) {
+      // Pit Bot secretly picks 1 random game to ban after ~1.1s
+      botBanTimer = window.setTimeout(() => {
+        if (!active || resolvedRef.current) return;
+        const botChoice = GAMES[Math.floor(Math.random() * GAMES.length)].id;
+        oppBanRef.current = botChoice;
+        setOppLocked(true);
+        if (myBanRef.current) {
+          finalize(myBanRef.current, botChoice);
+        }
+      }, 1100);
+    } else if (supabase && isP1) {
       void supabase.from('match_bans').upsert(
         {
           room_id: roomId,
@@ -114,27 +126,29 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
       );
     }
 
-    const poll = window.setInterval(async () => {
-      if (!supabase || !active || resolvedRef.current) return;
-      const { data } = await supabase
-        .from('match_bans')
-        .select('p1_ban, p2_ban, resolved_game_id')
-        .eq('room_id', roomId)
-        .maybeSingle();
+    const poll = !isBot
+      ? window.setInterval(async () => {
+          if (!supabase || !active || resolvedRef.current) return;
+          const { data } = await supabase
+            .from('match_bans')
+            .select('p1_ban, p2_ban, resolved_game_id')
+            .eq('room_id', roomId)
+            .maybeSingle();
 
-      if (!data || !active) return;
-      const remoteOppBan = (isP1 ? data.p2_ban : data.p1_ban) as string | null;
-      const remoteMyBan = (isP1 ? data.p1_ban : data.p2_ban) as string | null;
+          if (!data || !active) return;
+          const remoteOppBan = (isP1 ? data.p2_ban : data.p1_ban) as string | null;
+          const remoteMyBan = (isP1 ? data.p1_ban : data.p2_ban) as string | null;
 
-      if (remoteOppBan) {
-        oppBanRef.current = remoteOppBan;
-        setOppLocked(true);
-      }
+          if (remoteOppBan) {
+            oppBanRef.current = remoteOppBan;
+            setOppLocked(true);
+          }
 
-      if ((myBanRef.current || remoteMyBan) && remoteOppBan) {
-        finalize(myBanRef.current || remoteMyBan, remoteOppBan);
-      }
-    }, 650);
+          if ((myBanRef.current || remoteMyBan) && remoteOppBan) {
+            finalize(myBanRef.current || remoteMyBan, remoteOppBan);
+          }
+        }, 650)
+      : null;
 
     const countdown = window.setInterval(() => {
       if (!active || resolvedRef.current) return;
@@ -149,11 +163,12 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
 
     return () => {
       active = false;
-      window.clearInterval(poll);
+      if (botBanTimer) window.clearTimeout(botBanTimer);
+      if (poll) window.clearInterval(poll);
       window.clearInterval(countdown);
       if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
     };
-  }, [roomId, isP1, player1Id, player2Id]);
+  }, [roomId, isP1, player1Id, player2Id, isBot]);
 
   const handleSelectBan = async (gameId: string) => {
     if (phase !== 'banning' || myBanRef.current) return;
@@ -161,7 +176,7 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
     myBanRef.current = gameId;
     setMyBan(gameId);
 
-    if (supabase) {
+    if (!isBot && supabase) {
       await supabase.from('match_bans').upsert(
         {
           room_id: roomId,

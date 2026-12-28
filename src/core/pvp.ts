@@ -13,6 +13,7 @@ export interface PvpContext {
   mySeat: 0 | 1;
   player1Id: string;
   player2Id: string;
+  isBot?: boolean;
 }
 
 export interface PvpFinishInfo {
@@ -38,8 +39,9 @@ export function buildPvpContext(params: {
   opponentName: string;
   opponentTag: string;
   opponentElo: number;
+  isBot?: boolean;
 }): PvpContext {
-  const isP1 = params.myId <= params.opponentId;
+  const isP1 = params.isBot ? true : params.myId <= params.opponentId;
   return {
     roomId: params.roomId,
     gameId: params.gameId,
@@ -52,11 +54,12 @@ export function buildPvpContext(params: {
     mySeat: isP1 ? 0 : 1,
     player1Id: isP1 ? params.myId : params.opponentId,
     player2Id: isP1 ? params.opponentId : params.myId,
+    isBot: Boolean(params.isBot),
   };
 }
 
 export async function reportPvpForfeit(pvp: PvpContext, reason: string): Promise<void> {
-  if (!supabase) return;
+  if (pvp.isBot || !supabase) return;
   await supabase
     .from('live_matches')
     .update({
@@ -81,6 +84,13 @@ export function usePvpState<T extends Record<string, unknown>>(
   initFactoryRef.current = createInitialState;
 
   useEffect(() => {
+    // Local Bot Mode: run 100% locally in memory with zero Supabase roundtrips
+    if (pvp.isBot) {
+      versionRef.current = 1;
+      setRemoteFinish(null);
+      setState(initFactoryRef.current());
+      return;
+    }
     if (!supabase) return;
     let active = true;
     versionRef.current = 0;
@@ -211,13 +221,26 @@ export function usePvpState<T extends Record<string, unknown>>(
       }
       channelRef.current = null;
     };
-  }, [pvp.roomId, pvp.gameId, pvp.mySeat, pvp.player1Id, pvp.player2Id]);
+  }, [pvp.roomId, pvp.gameId, pvp.mySeat, pvp.player1Id, pvp.player2Id, pvp.isBot]);
 
   const commitState = useCallback(
     async (nextState: T, finish?: PvpFinishInfo) => {
       const nextVersion = versionRef.current + 1;
       versionRef.current = nextVersion;
       setState(nextState);
+
+      if (pvp.isBot) {
+        if (finish) {
+          const winnerId =
+            finish.winnerSeat === 0
+              ? pvp.player1Id
+              : finish.winnerSeat === 1
+              ? pvp.player2Id
+              : null;
+          setRemoteFinish({ winnerId, reason: finish.reason });
+        }
+        return;
+      }
 
       const winnerId =
         finish?.winnerSeat === 0

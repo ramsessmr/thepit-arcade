@@ -250,6 +250,43 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     state.turnSeat === mySeat &&
     !finishedRef.current;
 
+  // Optional Pit Bot turn (Seat 1): hits up to 16 (or soft 17), stands on 17+
+  useEffect(() => {
+    if (!pvp.isBot || !ready || !state || state.phase !== 'playing' || state.turnSeat !== 1 || finishedRef.current) {
+      return;
+    }
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      const botEval = evalBlackjack(state.hands[1]);
+      const shouldHit = botEval.total < 17 || (botEval.isSoft && botEval.total === 17);
+      if (shouldHit && state.deck.length > 0) {
+        sound.card();
+        const drawn = state.deck[0];
+        const nextDeck = state.deck.slice(1);
+        const nextHand = [...state.hands[1], drawn];
+        const nextEval = evalBlackjack(nextHand);
+        const updated: BlackjackPvpState = {
+          ...state,
+          deck: nextDeck,
+          hands: [state.hands[0], nextHand],
+          turnStartedAt: Date.now(),
+        };
+        if (nextEval.isBust) {
+          sound.error();
+          advanceAfterSeatFinishes(updated, 1, 'bust');
+        } else if (nextEval.total === 21) {
+          advanceAfterSeatFinishes(updated, 1, 'stood');
+        } else {
+          void commitState(updated);
+        }
+      } else {
+        sound.click();
+        advanceAfterSeatFinishes(state, 1, 'stood');
+      }
+    }, 650);
+    return () => window.clearTimeout(t);
+  }, [pvp.isBot, ready, state]);
+
   const advanceAfterSeatFinishes = (
     baseState: BlackjackPvpState,
     finishedSeat: 0 | 1,

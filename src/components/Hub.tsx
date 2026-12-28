@@ -185,6 +185,29 @@ export const Hub: React.FC<HubProps> = ({
     });
   };
 
+  const handleAcceptBotFallback = () => {
+    if (mmPhase !== 'searching') return;
+    sound.rollSelect();
+    mmSettledRef.current = true;
+    clearAllMmTimers();
+    if (mmQueueIdRef.current) {
+      void cancelMatchmakingQueue(mmQueueIdRef.current);
+      mmQueueIdRef.current = null;
+    }
+    const botOpp: MatchmakingOpponent = {
+      id: 'bot-pit-001',
+      displayName: 'Pit Bot',
+      tag: '#BOT',
+      elo: profile.elo,
+    };
+    const dailyTarget = mmIsDaily ? (!daily1Done ? dailyGame1 : dailyGame2) : pickRandomGame();
+    const wasDaily = mmIsDaily;
+    setMmPhase('idle');
+    setMmIsDaily(false);
+    setSpinning(false);
+    onMatchReady(dailyTarget, botOpp, `bot-${Date.now()}`, wasDaily);
+  };
+
   const handleCancelInlineSearch = () => {
     sound.click();
     mmSettledRef.current = true;
@@ -663,13 +686,24 @@ export const Hub: React.FC<HubProps> = ({
 
               <div className="hero-cta-row">
                 {mmPhase === 'searching' ? (
-                  <button
-                    type="button"
-                    className="btn btn-danger"
-                    onClick={handleCancelInlineSearch}
-                  >
-                    Cancel Search
-                  </button>
+                  <>
+                    {mmElapsed >= 12 && (
+                      <button
+                        type="button"
+                        className="btn btn-primary"
+                        onClick={handleAcceptBotFallback}
+                      >
+                        🤖 Play vs Pit Bot (Mitigated ELO)
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      className="btn btn-danger"
+                      onClick={handleCancelInlineSearch}
+                    >
+                      Cancel Search
+                    </button>
+                  </>
                 ) : (
                   <button
                     type="button"

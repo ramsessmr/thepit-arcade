@@ -909,6 +909,7 @@ export function applyMatchResult(
     durationSec?: number;
     isFriendDuel?: boolean;
     isDailyMatch?: boolean;
+    isBotMatch?: boolean;
     eloPenaltyMultiplier?: number;
   }
 ): { profile: PlayerProfile; reward: MatchRewardSummary } {
@@ -923,6 +924,7 @@ export function applyMatchResult(
     durationSec = 30,
     isFriendDuel = false,
     isDailyMatch = false,
+    isBotMatch = false,
     eloPenaltyMultiplier = 1,
   } = opts;
 
@@ -939,12 +941,13 @@ export function applyMatchResult(
   const expectedScore = 1 / (1 + Math.pow(10, (oppElo - previousElo) / 400));
   const expectedWinPct = Math.round(expectedScore * 100);
   const eloDiff = oppElo - previousElo;
-  const matchupLabel =
-    eloDiff >= 90
-      ? `Underdog Matchup (+${eloDiff} ELO opponent)`
-      : eloDiff <= -90
-      ? `Favored Matchup (${eloDiff} ELO opponent)`
-      : 'Even Matchup';
+  const matchupLabel = isBotMatch
+    ? 'Pit Bot Match (Mitigated ELO · 55%)'
+    : eloDiff >= 90
+    ? `Underdog Matchup (+${eloDiff} ELO opponent)`
+    : eloDiff <= -90
+    ? `Favored Matchup (${eloDiff} ELO opponent)`
+    : 'Even Matchup';
 
   const cfg = GAME_ELO_K[gameId] || { k: 32, xpWin: 45 };
   const existingGameStats = profile.gameStats[gameId]
@@ -985,6 +988,12 @@ export function applyMatchResult(
 
     existingGameStats.draws += 1;
     existingGameStats.currentStreak = 0;
+  }
+
+  if (isBotMatch && !isDailyMatch) {
+    // Mitigated ELO swing (55%) for optional Pit Bot matches
+    if (eloDelta > 0) eloDelta = Math.max(3, Math.round(eloDelta * 0.55));
+    else if (eloDelta < 0) eloDelta = Math.min(-2, Math.round(eloDelta * 0.55));
   }
 
   if (isDailyMatch) {

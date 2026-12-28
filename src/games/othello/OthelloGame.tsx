@@ -110,6 +110,47 @@ const OthelloGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     [state, isMyTurn, myDisc]
   );
 
+  // Optional Pit Bot turn (Seat 1 = Disc 2)
+  useEffect(() => {
+    if (!pvp.isBot || !ready || !state || state.turnSeat !== 1 || finishedRef.current) return;
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      const moves = getValidMoves(state.grid, 2);
+      if (moves.size === 0) {
+        void commitState({ ...state, turnSeat: 0, note: 'Pit Bot passed — your turn!' });
+        return;
+      }
+      let bestKey = '';
+      let bestScore = -999;
+      for (const [key, flips] of moves.entries()) {
+        const [r, c] = key.split('-').map(Number);
+        const corner = (r === 0 || r === 7) && (c === 0 || c === 7) ? 50 : 0;
+        const sc = corner + flips.length;
+        if (sc > bestScore) {
+          bestScore = sc;
+          bestKey = key;
+        }
+      }
+      const [br, bc] = bestKey.split('-').map(Number);
+      sound.move();
+      const nextGrid = applyOthelloMove(state.grid, br, bc, 2);
+      if (getValidMoves(nextGrid, 1).size > 0) {
+        void commitState({ grid: nextGrid, turnSeat: 0, note: 'Your turn (Emerald).' });
+      } else if (getValidMoves(nextGrid, 2).size > 0) {
+        void commitState({ grid: nextGrid, turnSeat: 1, note: 'No legal moves for you — Pit Bot goes again!' });
+      } else {
+        const { s0, s1 } = countDiscs(nextGrid);
+        const winnerSeat: 0 | 1 | 'draw' = s0 > s1 ? 0 : s1 > s0 ? 1 : 'draw';
+        const reason =
+          winnerSeat === 'draw'
+            ? `Exact tie at ${s0}–${s1}!`
+            : `${winnerSeat === 0 ? pvp.myName : 'Pit Bot'} controlled the board ${Math.max(s0, s1)}–${Math.min(s0, s1)}!`;
+        void commitState({ grid: nextGrid, turnSeat: 0, note: reason }, { winnerSeat, reason });
+      }
+    }, 520);
+    return () => window.clearTimeout(t);
+  }, [pvp.isBot, ready, state]);
+
   const handleCellClick = (r: number, c: number) => {
     if (!state || !isMyTurn) return;
     if (!myMoves.has(`${r}-${c}`)) return;

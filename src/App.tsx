@@ -470,6 +470,7 @@ export const App: React.FC = () => {
       ? `${duel.roomId}-g${duel.currentIndex}${nextRematchCount > 0 ? `-rm${nextRematchCount}` : ''}`
       : roomId || `pit-${Date.now()}`;
 
+    const isBot = opp.id === 'bot-pit-001';
     const pvpCtx = buildPvpContext({
       roomId: finalRoom,
       gameId: game.id,
@@ -479,6 +480,7 @@ export const App: React.FC = () => {
       opponentName: opp.displayName,
       opponentTag: opp.tag,
       opponentElo: opp.elo,
+      isBot,
     });
 
     matchStartRef.current = Date.now();
@@ -560,6 +562,7 @@ export const App: React.FC = () => {
       durationSec,
       isFriendDuel: Boolean(activeDuel),
       isDailyMatch: activeMatchIsDaily,
+      isBotMatch: Boolean(activePvp?.isBot),
       eloPenaltyMultiplier,
     });
 

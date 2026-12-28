@@ -121,6 +121,46 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     return map;
   }, [game, selectedSq, isMyTurn]);
 
+  // Optional Pit Bot turn (Seat 1 = Black)
+  useEffect(() => {
+    if (!pvp.isBot || !ready || !state || turn !== 'b' || finishedRef.current) return;
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      const inst = new Chess(state.fen);
+      const moves = inst.moves({ verbose: true });
+      if (moves.length === 0) return;
+      const val: Record<string, number> = { p: 1, n: 3, b: 3, r: 5, q: 9, k: 100 };
+      moves.sort(
+        (a, b) =>
+          ((b.captured ? val[b.captured] || 1 : 0) + (b.promotion ? 8 : 0) + (b.san.includes('+') ? 1.5 : 0)) -
+          ((a.captured ? val[a.captured] || 1 : 0) + (a.promotion ? 8 : 0) + (a.san.includes('+') ? 1.5 : 0))
+      );
+      const topSlice = moves.slice(0, Math.min(3, moves.length));
+      const pick = moves[0].captured ? moves[0] : topSlice[Math.floor(Math.random() * topSlice.length)];
+      const applied = inst.move({ from: pick.from, to: pick.to, promotion: pick.promotion ? 'q' : undefined });
+      if (!applied) return;
+      sound.move();
+      const nextState: ChessPvpState = {
+        fen: inst.fen(),
+        lastMove: { from: applied.from, to: applied.to },
+        moveLog: [...state.moveLog, applied.san],
+        whiteTime: localClock.w,
+        blackTime: localClock.b + 2,
+        drawOfferBy: null,
+      };
+      if (inst.isGameOver()) {
+        if (inst.isCheckmate()) {
+          void commitState(nextState, { winnerSeat: 1, reason: 'Checkmate! Pit Bot won.' });
+        } else {
+          void commitState(nextState, { winnerSeat: 'draw', reason: 'Draw!' });
+        }
+      } else {
+        void commitState(nextState);
+      }
+    }, 480);
+    return () => window.clearTimeout(t);
+  }, [pvp.isBot, ready, state, turn]);
+
   const executeMove = (moveObj: Move) => {
     if (!state || !isMyTurn) return;
     const instance = new Chess(state.fen);

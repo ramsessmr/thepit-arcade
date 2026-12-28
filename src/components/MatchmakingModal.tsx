@@ -175,11 +175,46 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
                 fontSize: '1.65rem',
                 fontWeight: 800,
                 color: 'var(--accent)',
-                marginBottom: 18,
+                marginBottom: 14,
               }}
             >
               {String(Math.floor(elapsed / 60)).padStart(2, '0')}:{String(elapsed % 60).padStart(2, '0')}
             </div>
+
+            {elapsed >= 12 && (
+              <div
+                style={{
+                  padding: 12,
+                  borderRadius: 11,
+                  background: 'rgba(198, 241, 53, 0.08)',
+                  border: '1px solid rgba(198, 241, 53, 0.38)',
+                  marginBottom: 12,
+                }}
+              >
+                <div style={{ fontSize: '0.8rem', color: 'var(--ink-2)', marginBottom: 8 }}>
+                  No real player found after 12s. Want to play vs <strong>Pit Bot</strong> (mitigated ELO)?
+                </div>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ width: '100%' }}
+                  onClick={() => {
+                    sound.rollSelect();
+                    settledRef.current = true;
+                    if (queueIdRef.current) {
+                      void cancelMatchmakingQueue(queueIdRef.current);
+                      queueIdRef.current = null;
+                    }
+                    onMatched(
+                      { id: 'bot-pit-001', displayName: 'Pit Bot', tag: '#BOT', elo: profile.elo },
+                      `bot-${Date.now()}`
+                    );
+                  }}
+                >
+                  🤖 Play vs Pit Bot (Mitigated ELO)
+                </button>
+              </div>
+            )}
 
             <button
               type="button"

@@ -612,6 +612,71 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     [myPhase, playerTiles]
   );
 
+  // Optional Pit Bot turn (Seat 1)
+  useEffect(() => {
+    if (!pvp.isBot || !ready || !state || state.turnSeat !== 1 || finishedRef.current) return;
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      let hand = [...state.hands[1]];
+      let stk = [...state.stock];
+      let dsc = [...state.discardPile];
+
+      let tookDiscard = false;
+      if (dsc.length > 0) {
+        const top = dsc[dsc.length - 1];
+        if (findClosingHand([...hand, top]) !== null || top.isJoker || scoreAiTileUsefulness(top, hand) > 10) {
+          hand.push(top);
+          dsc = dsc.slice(0, -1);
+          tookDiscard = true;
+        }
+      }
+      if (!tookDiscard) {
+        if (stk.length === 0) {
+          const p0Pts = state.hands[0].reduce((s, x) => s + tilePenaltyPoints(x), 0);
+          const p1Pts = hand.reduce((s, x) => s + tilePenaltyPoints(x), 0);
+          const winnerSeat: 0 | 1 | 'draw' = p0Pts < p1Pts ? 0 : p1Pts < p0Pts ? 1 : 'draw';
+          void commitState(state, { winnerSeat, reason: `Stock exhausted (${p0Pts} vs ${p1Pts} pts).` });
+          return;
+        }
+        hand.push(stk[stk.length - 1]);
+        stk = stk.slice(0, -1);
+      }
+
+      const botClose = findClosingHand(hand);
+      if (botClose) {
+        const finalHand = hand.filter((x) => x.id !== botClose.discardTile.id);
+        void commitState(
+          {
+            ...state,
+            hands: [state.hands[0], finalHand],
+            stock: stk,
+            discardPile: [...dsc, botClose.discardTile],
+            statusMsg: 'Pit Bot closed its board!',
+          },
+          { winnerSeat: 1, reason: 'Pit Bot closed its board with valid sets and runs!' }
+        );
+        return;
+      }
+
+      const thrown = pickAiDiscard(hand);
+      hand = hand.filter((x) => x.id !== thrown.id);
+      dsc = [...dsc, thrown];
+      sound.move();
+      void commitState({
+        ...state,
+        hands: [state.hands[0], hand],
+        stock: stk,
+        discardPile: dsc,
+        turnSeat: 0,
+        turnPhase: 'draw',
+        statusMsg: `Pit Bot ${tookDiscard ? 'took the discard' : 'drew from Stock'} and discarded ${
+          thrown.isJoker ? '★ JOKER' : `${thrown.num} ${COLOR_NAME[thrown.color as TileColor]}`
+        }. Your turn!`,
+      });
+    }, 650);
+    return () => window.clearTimeout(t);
+  }, [pvp.isBot, ready, state]);
+
   if (!ready || !state) {
     return (
       <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
