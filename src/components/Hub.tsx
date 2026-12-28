@@ -58,6 +58,7 @@ import { DailyCalendarModal } from './DailyCalendarModal';
 import { MatchFoundCard } from './MatchFoundCard';
 import { ShopModal } from './ShopModal';
 import { WinterSnowfall } from './WinterSnowfall';
+import { bgTicker, notifyTabEvent } from '../core/bgTimer';
 import { sound } from '../core/sound';
 
 type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile' | 'dev';
@@ -159,12 +160,18 @@ export const Hub: React.FC<HubProps> = ({
 
   const currentReelGame = reelItems[reelIndex % reelItems.length] || GAMES[0];
 
+  const mmBgUnsubRef = useRef<(() => void) | null>(null);
+
   const clearAllMmTimers = () => {
     const t = mmTimersRef.current;
     if (t.poll) window.clearInterval(t.poll);
     if (t.tick) window.clearInterval(t.tick);
     if (t.roll) window.clearInterval(t.roll);
     if (t.launch) window.clearTimeout(t.launch);
+    if (mmBgUnsubRef.current) {
+      mmBgUnsubRef.current();
+      mmBgUnsubRef.current = null;
+    }
     mmTimersRef.current = {};
   };
 
@@ -290,6 +297,7 @@ export const Hub: React.FC<HubProps> = ({
         setSpinning(false);
       }
       sound.rollSelect();
+      notifyTabEvent('⚔️ MATCH FOUND! · ThePit');
       const finalRoomId = roomId || `pit-${Date.now()}`;
       mmTimersRef.current.launch = window.setTimeout(() => {
         setMmPhase('idle');
@@ -299,10 +307,21 @@ export const Hub: React.FC<HubProps> = ({
       }, isDaily ? 1600 : 2400);
     };
 
-    // 1-second elapsed timer (waits for a real player — zero AI bots)
-    mmTimersRef.current.tick = window.setInterval(() => {
+    // Background-safe Web Worker ticker (keeps search timer & queue polling running even when Alt+Tabbed!)
+    let pollBusy = false;
+    mmBgUnsubRef.current = bgTicker.subscribe(() => {
+      if (mmSettledRef.current) return;
       setMmElapsed((prev) => prev + 1);
-    }, 1000);
+      if (mmQueueIdRef.current && !pollBusy) {
+        pollBusy = true;
+        void pollMatchmakingQueue(mmQueueIdRef.current).then((pollRes) => {
+          pollBusy = false;
+          if (!mmSettledRef.current && pollRes.ok && pollRes.matched && pollRes.opponent) {
+            finishWithOpponent(pollRes.opponent, pollRes.matchedGameId, pollRes.roomId);
+          }
+        });
+      }
+    });
 
     const joinRes = await joinMatchmakingQueue(queueKey);
     if (mmSettledRef.current) return;
@@ -314,13 +333,6 @@ export const Hub: React.FC<HubProps> = ({
 
     if (joinRes.queueId) {
       mmQueueIdRef.current = joinRes.queueId;
-      mmTimersRef.current.poll = window.setInterval(async () => {
-        if (mmSettledRef.current || !mmQueueIdRef.current) return;
-        const pollRes = await pollMatchmakingQueue(mmQueueIdRef.current);
-        if (pollRes.ok && pollRes.matched && pollRes.opponent) {
-          finishWithOpponent(pollRes.opponent, pollRes.matchedGameId, pollRes.roomId);
-        }
-      }, 1500);
     }
   };
 

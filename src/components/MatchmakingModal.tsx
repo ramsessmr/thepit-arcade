@@ -10,6 +10,7 @@ import {
 } from '../core/supabase';
 import { MatchFoundCard } from './MatchFoundCard';
 import { sound } from '../core/sound';
+import { bgTicker, notifyTabEvent } from '../core/bgTimer';
 
 interface MatchmakingModalProps {
   game?: GameModule | null;
@@ -44,10 +45,26 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
       setFoundOpponent(opp);
       setPhase('found');
       sound.rollSelect();
+      notifyTabEvent('⚔️ MATCH FOUND! · ThePit');
       launchTimer = window.setTimeout(() => {
         if (!cancelled) onMatched(opp, roomId || `pit-${Date.now()}`);
       }, 2400);
     };
+
+    let pollBusy = false;
+    const unsubBg = bgTicker.subscribe(() => {
+      if (settledRef.current || cancelled) return;
+      setElapsed((prev) => prev + 1);
+      if (queueIdRef.current && !pollBusy) {
+        pollBusy = true;
+        void pollMatchmakingQueue(queueIdRef.current).then((pollRes) => {
+          pollBusy = false;
+          if (!settledRef.current && !cancelled && pollRes.ok && pollRes.matched && pollRes.opponent) {
+            triggerFound(pollRes.opponent, pollRes.roomId);
+          }
+        });
+      }
+    });
 
     (async () => {
       const joinRes = await joinMatchmakingQueue(game ? game.id : 'any');
@@ -61,22 +78,11 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
       if (joinRes.queueId) {
         queueIdRef.current = joinRes.queueId;
       }
-
-      pollTimer = window.setInterval(async () => {
-        if (settledRef.current || cancelled || !queueIdRef.current) return;
-        const pollRes = await pollMatchmakingQueue(queueIdRef.current);
-        if (pollRes.ok && pollRes.matched && pollRes.opponent) {
-          triggerFound(pollRes.opponent, pollRes.roomId);
-        }
-      }, 1500);
     })();
-
-    tickTimer = window.setInterval(() => {
-      setElapsed((prev) => prev + 1);
-    }, 1000);
 
     return () => {
       cancelled = true;
+      unsubBg();
       if (pollTimer) window.clearInterval(pollTimer);
       if (tickTimer) window.clearInterval(tickTimer);
       if (launchTimer) window.clearTimeout(launchTimer);

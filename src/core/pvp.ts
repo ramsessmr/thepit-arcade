@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { supabase } from './supabase';
+import { bgTicker } from './bgTimer';
 
 export interface PvpContext {
   roomId: string;
@@ -432,8 +433,7 @@ export function usePvpState<T extends Record<string, unknown>>(
 
     channelRef.current = channel;
 
-    // Lightweight safety poll every 1.8s (also bootstraps Seat 1 cleanly if Seat 0 took a moment)
-    const poll = window.setInterval(async () => {
+    const fetchLatestNow = async () => {
       if (!supabase || !active) return;
       const { data } = await supabase
         .from('live_matches')
@@ -443,11 +443,27 @@ export function usePvpState<T extends Record<string, unknown>>(
       if (data && active) {
         applyIncoming(data);
       }
-    }, 1800);
+    };
+
+    // Background-safe Web Worker poll every 2s (runs even when Alt+Tabbed / minimized!)
+    let bgTickCount = 0;
+    const unsubBg = bgTicker.subscribe(() => {
+      bgTickCount++;
+      if (bgTickCount % 2 === 0) void fetchLatestNow();
+    });
+
+    // Instant resync the millisecond user Alt+Tabs back into the game
+    const handleVisibility = () => {
+      if (!document.hidden) void fetchLatestNow();
+    };
+    document.addEventListener('visibilitychange', handleVisibility);
+    window.addEventListener('focus', handleVisibility);
 
     return () => {
       active = false;
-      window.clearInterval(poll);
+      unsubBg();
+      document.removeEventListener('visibilitychange', handleVisibility);
+      window.removeEventListener('focus', handleVisibility);
       if (supabase && channelRef.current) {
         void supabase.removeChannel(channelRef.current);
       }

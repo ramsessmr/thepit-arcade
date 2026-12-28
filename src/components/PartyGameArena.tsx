@@ -10,6 +10,7 @@ import {
 } from '../core/party';
 import { supabase } from '../core/supabase';
 import { sound } from '../core/sound';
+import { bgTicker } from '../core/bgTimer';
 import { WinterSnowfall } from './WinterSnowfall';
 import { MatchChatBox } from './MatchChatBox';
 import { ActiveColorRing, UnoFaceCard, type UnoCard, type UnoColor, type UnoValue } from '../games/uno/UnoGame';
@@ -110,14 +111,28 @@ function usePartySync<T extends Record<string, unknown>>(
 
     channelRef.current = channel;
 
-    const poll = window.setInterval(async () => {
+    const fetchPartyNow = async () => {
       const latest = await fetchPartyLobby(lobby.id);
       if (latest && active) applyRow(latest);
-    }, 1800);
+    };
+
+    let bgCount = 0;
+    const unsubBg = bgTicker.subscribe(() => {
+      bgCount++;
+      if (bgCount % 2 === 0) void fetchPartyNow();
+    });
+
+    const onVis = () => {
+      if (!document.hidden) void fetchPartyNow();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('focus', onVis);
 
     return () => {
       active = false;
-      window.clearInterval(poll);
+      unsubBg();
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('focus', onVis);
       if (supabase && channelRef.current) void supabase.removeChannel(channelRef.current);
       channelRef.current = null;
     };

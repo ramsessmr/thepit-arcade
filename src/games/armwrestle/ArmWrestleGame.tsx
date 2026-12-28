@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
 import { usePvpState } from '../../core/pvp';
 import { supabase } from '../../core/supabase';
+import { bgTicker } from '../../core/bgTimer';
 import { sound } from '../../core/sound';
 
 const TARGET_POINTS = 50;
@@ -395,7 +396,17 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     };
 
     rafId = window.requestAnimationFrame(step);
-    return () => window.cancelAnimationFrame(rafId);
+    // Background safety net: if tab is Alt+Tabbed (pausing rAF), finish sweep cleanly via Web Worker
+    const unsubBg = bgTicker.subscribe(() => {
+      if (performance.now() - sweepStartRef.current >= speed) {
+        setNeedleVisual(0);
+        submitMyPressRef.current(true);
+      }
+    });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      unsubBg();
+    };
   }, [ready, state?.round, state?.checkIndex, state?.roundActive, countdownSec, myAlreadySubmitted, setNeedleVisual]);
 
   // Keyboard SPACE / ENTER support
