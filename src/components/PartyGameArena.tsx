@@ -11,7 +11,7 @@ import {
 import { supabase } from '../core/supabase';
 import { sound } from '../core/sound';
 import { WinterSnowfall } from './WinterSnowfall';
-import type { UnoCard, UnoColor, UnoValue } from '../games/uno/UnoGame';
+import { ActiveColorRing, UnoFaceCard, type UnoCard, type UnoColor, type UnoValue } from '../games/uno/UnoGame';
 
 interface PartyGameArenaProps {
   initialLobby: PartyLobbyRow;
@@ -458,49 +458,12 @@ const UnoPartyView: React.FC<{
           <span className="uno-deck-count mono">{state.deck.length}</span>
         </button>
 
-        {/* Active Discard Card + Color & Direction */}
+        {/* Active Discard Card + 4-Color Ring & Direction */}
         <div className="uno-discard-cluster">
-          <div
-            className="uno-neon-card uno-neon-card-discard"
-            style={{
-              borderColor: topCard.color === 'wild' ? '#FFFFFF' : UNO_NEON[topCard.color].stroke,
-              boxShadow: `0 0 20px ${topCard.color === 'wild' ? 'rgba(255,255,255,0.4)' : UNO_NEON[topCard.color].glow}`,
-            }}
-          >
-            <span
-              className="uno-corner uno-corner-tl"
-              style={{ color: topCard.color === 'wild' ? '#FFFFFF' : UNO_NEON[topCard.color].stroke }}
-            >
-              {unoLabel(topCard.value)}
-            </span>
-            <span
-              className="uno-center-num"
-              style={{ color: topCard.color === 'wild' ? '#FFFFFF' : UNO_NEON[topCard.color].stroke }}
-            >
-              {unoLabel(topCard.value)}
-            </span>
-            <span
-              className="uno-corner uno-corner-br"
-              style={{ color: topCard.color === 'wild' ? '#FFFFFF' : UNO_NEON[topCard.color].stroke }}
-            >
-              {unoLabel(topCard.value)}
-            </span>
-          </div>
+          <UnoFaceCard card={topCard} size="discard" />
 
           <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
-            <span
-              style={{
-                width: 26,
-                height: 26,
-                borderRadius: '50%',
-                background: activeMeta.stroke,
-                boxShadow: `0 0 12px ${activeMeta.glow}`,
-                display: 'inline-block',
-              }}
-            />
-            <span className="uno-color-ring-label" style={{ color: activeMeta.stroke }}>
-              {activeMeta.label.toUpperCase()}
-            </span>
+            <ActiveColorRing activeColor={state.activeColor} />
             <span className="mono" style={{ fontSize: '0.72rem', color: '#A1A1AA' }}>
               {state.direction === 1 ? '↻ CW' : '↺ CCW'}
             </span>
@@ -557,8 +520,6 @@ const UnoPartyView: React.FC<{
             const norm = handCount <= 1 ? 0 : (idx - center) / Math.max(1, center);
             const rot = norm * (maxSpreadDeg / 2);
             const arcY = norm * norm * 14;
-            const stroke = card.color === 'wild' ? '#FFFFFF' : UNO_NEON[card.color].stroke;
-            const glow = card.color === 'wild' ? 'rgba(255,255,255,0.38)' : UNO_NEON[card.color].glow;
             return (
               <div
                 key={card.id}
@@ -569,31 +530,18 @@ const UnoPartyView: React.FC<{
                   zIndex: idx + 1,
                 }}
               >
-                <button
-                  type="button"
-                  disabled={!playable}
+                <UnoFaceCard
+                  card={card}
+                  size="hand"
+                  playable={playable}
+                  dimmed={!playable}
                   onClick={() => {
                     if (!playable) return;
                     sound.card();
                     if (card.color === 'wild') setPendingWild(card);
                     else playCard(card);
                   }}
-                  className={`uno-neon-card uno-neon-card-hand ${playable ? 'is-playable' : 'is-dimmed'}`}
-                  style={{
-                    borderColor: stroke,
-                    boxShadow: playable ? `0 0 16px ${glow}` : '0 6px 14px rgba(0,0,0,0.5)',
-                  }}
-                >
-                  <span className="uno-corner uno-corner-tl" style={{ color: stroke }}>
-                    {unoLabel(card.value)}
-                  </span>
-                  <span className="uno-center-num" style={{ color: stroke }}>
-                    {unoLabel(card.value)}
-                  </span>
-                  <span className="uno-corner uno-corner-br" style={{ color: stroke }}>
-                    {unoLabel(card.value)}
-                  </span>
-                </button>
+                />
               </div>
             );
           })}

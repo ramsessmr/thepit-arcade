@@ -342,7 +342,7 @@ const UnoCenterGraphic: React.FC<{ card: UnoCard; stroke: string }> = ({
 };
 
 /** Neon-Outlined Dark UNO Face Card */
-const UnoFaceCard: React.FC<{
+export const UnoFaceCard: React.FC<{
   card: UnoCard;
   size?: 'hand' | 'discard';
   playable?: boolean;
@@ -445,7 +445,7 @@ const UnoFaceCard: React.FC<{
 };
 
 /** 4-Segment Active Color Ring next to the Discard Pile */
-const ActiveColorRing: React.FC<{ activeColor: UnoColor }> = ({
+export const ActiveColorRing: React.FC<{ activeColor: UnoColor }> = ({
   activeColor,
 }) => {
   const segs: { color: UnoColor; d: string }[] = [
