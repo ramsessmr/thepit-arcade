@@ -198,19 +198,26 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     });
   };
 
-  const startNextRound = () => {
-    if (!state) return;
-    sound.click();
-    const nextRound = state.round + 1;
-    void commitState({
-      round: nextRound,
-      scores: state.scores,
-      board: createBoard(),
-      turnSeat: nextRound % 2 === 1 ? 0 : 1,
-      winLine: [],
-      roundOverMsg: null,
-    });
-  };
+  // Auto-start next round after 2.4s when a round finishes (no manual click required!)
+  useEffect(() => {
+    if (!ready || !state || !state.roundOverMsg || finishedRef.current) return;
+    if (state.scores[0] >= 2 || state.scores[1] >= 2) return;
+    if (pvp.mySeat !== 0) return;
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      sound.click();
+      const nextRound = state.round + 1;
+      void commitState({
+        round: nextRound,
+        scores: state.scores,
+        board: createBoard(),
+        turnSeat: nextRound % 2 === 1 ? 0 : 1,
+        winLine: [],
+        roundOverMsg: null,
+      });
+    }, 2400);
+    return () => window.clearTimeout(t);
+  }, [ready, state?.roundOverMsg, state?.round, state?.scores, pvp.mySeat]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -331,10 +338,8 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         </div>
 
         {state.roundOverMsg && myWins < 2 && oppWins < 2 && (
-          <div style={{ marginTop: 18, textAlign: 'center' }}>
-            <button type="button" className="btn btn-primary" onClick={startNextRound}>
-              Start Round {state.round + 1} →
-            </button>
+          <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.84rem', color: 'var(--accent)', fontWeight: 700 }}>
+            Starting Round {state.round + 1} automatically...
           </div>
         )}
       </div>
