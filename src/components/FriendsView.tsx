@@ -50,6 +50,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   const [accepted, setAccepted] = useState<CloudFriendRequestItem[]>([]);
   const [incoming, setIncoming] = useState<CloudFriendRequestItem[]>([]);
   const [outgoing, setOutgoing] = useState<CloudFriendRequestItem[]>([]);
+  const [hoveredDuelId, setHoveredDuelId] = useState<string | null>(null);
+  const [nowMs, setNowMs] = useState(() => Date.now());
 
   // Duel modal state
   const [duelTarget, setDuelTarget] = useState<FriendEntry | null>(null);
@@ -69,6 +71,18 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
 
   useEffect(() => {
     void refreshFriends();
+    const pollId = window.setInterval(() => {
+      void fetchCloudFriendsAndRequests(profile.accountId).then((data) => {
+        setAccepted(data.accepted);
+        setIncoming(data.incoming);
+        setOutgoing(data.outgoing);
+      });
+    }, 10000);
+    const tickId = window.setInterval(() => setNowMs(Date.now()), 1000);
+    return () => {
+      window.clearInterval(pollId);
+      window.clearInterval(tickId);
+    };
   }, [profile.accountId]);
 
   const acceptedAsFriends: FriendEntry[] = useMemo(
@@ -389,6 +403,17 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 const frame = getFrameById(p.frameId);
                 const color = getNameColorById(p.nameColorId);
                 const tier = getRankTier(p.elo);
+                const isOnline =
+                  Boolean(p.lastSeenAt) &&
+                  nowMs - new Date(p.lastSeenAt!).getTime() <= 45000;
+                const isInDuel = isOnline && Boolean(p.currentGameTitle);
+                const elapsedSec =
+                  isInDuel && p.matchStartedAt
+                    ? Math.max(0, Math.floor((nowMs - new Date(p.matchStartedAt).getTime()) / 1000))
+                    : 0;
+                const elapsedLabel = `${String(Math.floor(elapsedSec / 60)).padStart(2, '0')}:${String(
+                  elapsedSec % 60
+                ).padStart(2, '0')}`;
                 const friendObj: FriendEntry = {
                   id: p.id,
                   displayName: p.displayName,
@@ -397,8 +422,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   frameId: p.frameId,
                   nameColorId: p.nameColorId,
                   elo: p.elo,
-                  status: 'online',
-                  favoriteGame: 'Chess Blitz',
+                  status: isInDuel ? 'in-match' : isOnline ? 'online' : 'away',
+                  favoriteGame: p.currentGameTitle || 'Chess Blitz',
                 };
                 return (
                   <div
@@ -436,8 +461,22 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                         )}
                       </div>
                       <div>
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                          <span className="presence-dot presence-online" />
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7, flexWrap: 'wrap' }}>
+                          <span
+                            className="presence-dot"
+                            style={{
+                              background: isInDuel
+                                ? '#F59E0B'
+                                : isOnline
+                                ? '#34D399'
+                                : '#52525B',
+                              boxShadow: isInDuel
+                                ? '0 0 8px rgba(245, 158, 11, 0.7)'
+                                : isOnline
+                                ? '0 0 8px rgba(52, 211, 153, 0.55)'
+                                : undefined,
+                            }}
+                          />
                           <span
                             className={color.cssClass}
                             style={{ fontWeight: 700, color: color.cssClass ? undefined : color.hex }}
@@ -447,6 +486,70 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                           <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--ink-3)' }}>
                             {p.tag}
                           </span>
+
+                          {/* Live Presence Status Pill (Online / In Duel with hover tooltip / Offline) */}
+                          {isInDuel ? (
+                            <span
+                              style={{ position: 'relative', display: 'inline-flex', alignItems: 'center' }}
+                              onMouseEnter={() => setHoveredDuelId(item.requestId)}
+                              onMouseLeave={() => setHoveredDuelId((cur) => (cur === item.requestId ? null : cur))}
+                            >
+                              <span
+                                style={{
+                                  fontSize: '0.68rem',
+                                  fontWeight: 700,
+                                  padding: '2px 8px',
+                                  borderRadius: 999,
+                                  background: 'rgba(245, 158, 11, 0.16)',
+                                  border: '1px solid rgba(245, 158, 11, 0.45)',
+                                  color: '#FBBF24',
+                                  cursor: 'help',
+                                }}
+                              >
+                                In Duel
+                              </span>
+                              {hoveredDuelId === item.requestId && (
+                                <div
+                                  role="tooltip"
+                                  style={{
+                                    position: 'absolute',
+                                    bottom: 'calc(100% + 8px)',
+                                    left: '50%',
+                                    transform: 'translateX(-50%)',
+                                    zIndex: 50,
+                                    whiteSpace: 'nowrap',
+                                    padding: '8px 12px',
+                                    borderRadius: 10,
+                                    background: '#111116',
+                                    border: '1px solid rgba(245, 158, 11, 0.55)',
+                                    boxShadow: '0 10px 24px rgba(0, 0, 0, 0.55)',
+                                    fontSize: '0.76rem',
+                                    color: 'var(--ink)',
+                                  }}
+                                >
+                                  <div style={{ fontWeight: 700, color: '#FBBF24' }}>
+                                    ⚔️ Playing: {p.currentGameTitle}
+                                  </div>
+                                  <div className="mono" style={{ fontSize: '0.72rem', color: 'var(--ink-2)', marginTop: 2 }}>
+                                    ⏱ In match: {elapsedLabel}
+                                  </div>
+                                </div>
+                              )}
+                            </span>
+                          ) : (
+                            <span
+                              style={{
+                                fontSize: '0.68rem',
+                                fontWeight: 700,
+                                padding: '2px 8px',
+                                borderRadius: 999,
+                                background: isOnline ? 'rgba(52, 211, 153, 0.12)' : 'rgba(113, 113, 122, 0.16)',
+                                color: isOnline ? '#34D399' : '#A1A1AA',
+                              }}
+                            >
+                              {isOnline ? 'Online' : 'Offline'}
+                            </span>
+                          )}
                         </div>
                         <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginTop: 2 }}>
                           <span

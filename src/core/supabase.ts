@@ -408,7 +408,39 @@ export interface CloudFriendRequestItem {
     frameId: string;
     nameColorId: string;
     elo: number;
+    lastSeenAt: string | null;
+    currentGameTitle: string | null;
+    matchStartedAt: string | null;
   };
+}
+
+export async function updateCloudPresence(
+  userId: string,
+  currentGameTitle: string | null,
+  matchStartedAtIso: string | null
+): Promise<void> {
+  if (!supabase) return;
+  await supabase
+    .from('profiles')
+    .update({
+      last_seen_at: new Date().toISOString(),
+      current_game_title: currentGameTitle,
+      match_started_at: matchStartedAtIso,
+    })
+    .eq('id', userId);
+}
+
+export async function setCloudOffline(userId: string): Promise<void> {
+  if (!supabase) return;
+  const past = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+  await supabase
+    .from('profiles')
+    .update({
+      last_seen_at: past,
+      current_game_title: null,
+      match_started_at: null,
+    })
+    .eq('id', userId);
 }
 
 export async function fetchCloudFriendsAndRequests(userId: string): Promise<{
@@ -435,7 +467,7 @@ export async function fetchCloudFriendsAndRequests(userId: string): Promise<{
 
   const { data: profiles } = await supabase
     .from('profiles')
-    .select('id, display_name, tag, elo, customization')
+    .select('id, display_name, tag, elo, customization, last_seen_at, current_game_title, match_started_at')
     .in('id', otherIds);
 
   const byId = new Map<string, Record<string, unknown>>();
@@ -468,6 +500,9 @@ export async function fetchCloudFriendsAndRequests(userId: string): Promise<{
         frameId: cust.frameId || 'minimal',
         nameColorId: cust.nameColorId || 'ink',
         elo: typeof prof.elo === 'number' ? prof.elo : 1000,
+        lastSeenAt: (prof.last_seen_at as string | null) ?? null,
+        currentGameTitle: (prof.current_game_title as string | null) ?? null,
+        matchStartedAt: (prof.match_started_at as string | null) ?? null,
       },
     };
     if (item.direction === 'accepted') accepted.push(item);

@@ -21,11 +21,13 @@ import {
   fetchPendingIncomingDuels,
   type MatchmakingOpponent,
   rowToPlayerProfile,
+  setCloudOffline,
   signInWithEmail,
   signOutCloud,
   signUpWithEmail,
   syncProfileToCloud,
   updateCloudDuelInvite,
+  updateCloudPresence,
 } from './core/supabase';
 import { sound } from './core/sound';
 import { buildPvpContext, type PvpContext, reportPvpForfeit } from './core/pvp';
@@ -209,6 +211,18 @@ export const App: React.FC = () => {
     return () => window.clearTimeout(t);
   }, [profile]);
 
+  // Live presence heartbeat (Online / In Duel + game title + start timestamp)
+  useEffect(() => {
+    if (!profile) return;
+    const gameTitle = activeGame ? activeGame.title : null;
+    const startedIso = activeGame ? new Date(matchStartRef.current).toISOString() : null;
+    void updateCloudPresence(profile.accountId, gameTitle, startedIso);
+    const interval = window.setInterval(() => {
+      void updateCloudPresence(profile.accountId, gameTitle, startedIso);
+    }, 20000);
+    return () => window.clearInterval(interval);
+  }, [profile?.accountId, activeGame?.id]);
+
   // Poll Supabase for incoming real-player duel invites (every 2.5s while in Hub)
   useEffect(() => {
     if (!profile || activeGame || activeDuelInviteId) return;
@@ -280,6 +294,9 @@ export const App: React.FC = () => {
   };
 
   const handleSignOut = async () => {
+    if (profile) {
+      await setCloudOffline(profile.accountId);
+    }
     await signOutCloud();
     window.sessionStorage.removeItem(SESSION_ALIVE_KEY);
     sound.click();
