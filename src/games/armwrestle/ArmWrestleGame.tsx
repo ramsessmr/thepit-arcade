@@ -451,7 +451,7 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         </div>
       </div>
 
-      {/* OUTLAST TRIALS CIRCULAR SKILL CHECK DIAL */}
+      {/* CIRCULAR SKILL CHECK DIAL */}
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
         <div
           onClick={() => submitMyPress(false)}
@@ -614,12 +614,12 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 export const armwrestleModule = defineGameModule({
   id: 'armwrestle',
   title: 'Arm Wrestling',
-  subtitle: 'Outlast Skill Check · First to 50 · Bo3',
+  subtitle: 'Precision Skill Check · First to 50 · Bo3',
   category: 'Mini',
   icon: '💪',
   accent: '#FFE600',
   estimatedTime: '1–2 min',
   description:
-    'Outlast Trials-style 1v1 Arm Wrestling! Both players get the exact same circular skill check — hit Medium (+5) or inner Gold (+12). First to 50 pts wins the round (Bo3).',
+    '1v1 Reflex Arm Wrestling! Both players get the exact same circular skill check — hit Medium Green (+5) or inner Gold (+12). First to 50 pts wins the round (Bo3).',
   Component: ArmWrestleGame,
 });
