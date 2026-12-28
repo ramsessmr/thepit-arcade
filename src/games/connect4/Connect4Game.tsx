@@ -237,6 +237,30 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, [isMyTurn, hoverCol, state]);
 
+  const [turnSecLeft, setTurnSecLeft] = useState(15);
+
+  // 15-second per-turn timer (at 0s: auto-drop in a valid column to end turn)
+  useEffect(() => {
+    setTurnSecLeft(15);
+    if (!isMyTurn || !state || state.roundOverMsg) return;
+    const id = window.setInterval(() => {
+      setTurnSecLeft((prev) => {
+        if (prev <= 1) {
+          const validCols: number[] = [];
+          for (let c = 0; c < COLS; c++) {
+            if (state.board[0][c] === 0) validCols.push(c);
+          }
+          if (validCols.length > 0) {
+            handleDrop(validCols[Math.floor(Math.random() * validCols.length)]);
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isMyTurn, state?.turnSeat, state?.round, state?.roundOverMsg]);
+
   if (!ready || !state) {
     return (
       <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
@@ -253,7 +277,7 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   return (
     <div className="game-surface">
       <div className="game-status-bar">
-        <div className="status-pill">
+        <div className="status-pill" style={{ gap: 10 }}>
           <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
           <span>
             {state.roundOverMsg
@@ -262,6 +286,11 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
               ? `Your turn (${pvp.mySeat === 0 ? 'Vermilion' : 'Gold'}) — click a column or press 1–7`
               : `Waiting for ${pvp.opponentName}...`}
           </span>
+          {isMyTurn && !state.roundOverMsg && (
+            <span className="mono" style={{ fontWeight: 800, color: turnSecLeft <= 5 ? 'var(--danger)' : 'var(--accent)' }}>
+              ⏱ {turnSecLeft}s
+            </span>
+          )}
         </div>
         <div className="elo-pill mono">
           Best of 3 · You {myWins} – {oppWins} {pvp.opponentName}

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
 import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
@@ -188,6 +188,29 @@ const OthelloGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     finishOnce(winnerSeat === 'draw' ? 'draw' : winnerSeat === pvp.mySeat ? 'win' : 'loss', reason);
   };
 
+  const [turnSecLeft, setTurnSecLeft] = useState(15);
+
+  // 15-second per-turn timer (at 0s: auto-play a legal move to end turn)
+  useEffect(() => {
+    setTurnSecLeft(15);
+    if (!isMyTurn || !state || myMoves.size === 0) return;
+    const id = window.setInterval(() => {
+      setTurnSecLeft((prev) => {
+        if (prev <= 1) {
+          const keys = Array.from(myMoves.keys());
+          const pick = keys[Math.floor(Math.random() * keys.length)];
+          if (pick) {
+            const [r, c] = pick.split('-').map(Number);
+            handleCellClick(r, c);
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isMyTurn, state?.turnSeat, myMoves.size]);
+
   if (!ready || !state) {
     return (
       <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
@@ -203,13 +226,18 @@ const OthelloGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   return (
     <div className="game-surface">
       <div className="game-status-bar">
-        <div className="status-pill">
+        <div className="status-pill" style={{ gap: 10 }}>
           <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
           <span>
             {isMyTurn
               ? `Your turn (${pvp.mySeat === 0 ? 'Emerald' : 'Chalk'})`
               : `Waiting for ${pvp.opponentName}...`}
           </span>
+          {isMyTurn && (
+            <span className="mono" style={{ fontWeight: 800, color: turnSecLeft <= 5 ? 'var(--danger)' : 'var(--accent)' }}>
+              ⏱ {turnSecLeft}s
+            </span>
+          )}
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <span className="elo-pill mono" style={{ color: pvp.mySeat === 0 ? '#34D399' : '#F4F4F6' }}>

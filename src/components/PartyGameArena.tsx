@@ -241,11 +241,51 @@ const UnoPartyView: React.FC<{
   onCommit: (next: UnoPartyState, finish?: { winnerId: string | null; reason: string }) => void;
 }> = ({ players, myIdx, state, finished, onCommit }) => {
   const [pendingWild, setPendingWild] = useState<UnoCard | null>(null);
+  const [unoTurnSec, setUnoTurnSec] = useState(15);
+  const unoTimeoutRef = useRef('');
   const n = players.length;
   const isMyTurn = state.turnIdx === myIdx && !finished;
   const topCard = state.discardPile[state.discardPile.length - 1];
   const myHand = state.hands[myIdx] || [];
   const activeMeta = UNO_NEON[state.activeColor];
+
+  // 15-second turn countdown for UNO Party (at 0s: auto-draw 1 card & pass turn)
+  useEffect(() => {
+    setUnoTurnSec(15);
+    if (finished || !isMyTurn) return;
+    const key = `${state.turnIdx}-${state.discardPile.length}-${state.hands[myIdx]?.length || 0}-${state.hasDrawnThisTurn}`;
+    const id = window.setInterval(() => {
+      setUnoTurnSec((prev) => {
+        if (prev <= 1) {
+          if (unoTimeoutRef.current !== key) {
+            unoTimeoutRef.current = key;
+            sound.click();
+            const res = drawUnoCards(state.deck, state.discardPile, 1);
+            const drawn = res.drawn[0];
+            const nextHands = state.hands.map((h) => [...h]);
+            if (drawn) nextHands[myIdx].push(drawn);
+            const nextUnoSafe = [...state.unoSafe];
+            nextUnoSafe[myIdx] = false;
+            setPendingWild(null);
+            const nextTurn = (((myIdx + state.direction) % n) + n) % n;
+            onCommit({
+              ...state,
+              hands: nextHands,
+              deck: res.nextDeck,
+              discardPile: res.nextDiscard,
+              unoSafe: nextUnoSafe,
+              turnIdx: nextTurn,
+              hasDrawnThisTurn: false,
+              statusMsg: `⏰ ${players[myIdx]?.displayName || 'Player'} timed out (15s) — drew 1 card.`,
+            });
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [state.turnIdx, state.discardPile.length, state.hasDrawnThisTurn, isMyTurn, finished, myIdx, n]);
 
   const nextSeat = (from: number, dir: 1 | -1, steps = 1) =>
     (((from + dir * steps) % n) + n) % n;
@@ -481,10 +521,23 @@ const UnoPartyView: React.FC<{
 
       {/* TURN BANNER */}
       <div className="uno-banner-wrap">
-        <div className={`uno-turn-banner ${isMyTurn ? 'is-mine' : ''}`}>
-          {isMyTurn
-            ? `YOUR TURN · Play ${activeMeta.label} or ${unoLabel(topCard.value)}`
-            : `${players[state.turnIdx]?.displayName || 'Opponent'}'s turn...`}
+        <div className={`uno-turn-banner ${isMyTurn ? 'is-mine' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
+          <span>
+            {isMyTurn
+              ? `YOUR TURN · Play ${activeMeta.label} or ${unoLabel(topCard.value)}`
+              : `${players[state.turnIdx]?.displayName || 'Opponent'}'s turn...`}
+          </span>
+          {isMyTurn && !finished && (
+            <span
+              className="mono"
+              style={{
+                color: unoTurnSec <= 5 ? '#FF4557' : '#C8FF2E',
+                fontWeight: 900,
+              }}
+            >
+              ⏱ {unoTurnSec}s
+            </span>
+          )}
         </div>
         {state.statusMsg && <div className="uno-event-note">{state.statusMsg}</div>}
       </div>
@@ -592,7 +645,7 @@ const UnoPartyView: React.FC<{
 /* =========================================================
    BLACKJACK PARTY (2–4 PLAYERS VS COMMON DEALER · H17)
    ========================================================= */
-const BJ_PARTY_TURN_SEC = 10;
+const BJ_PARTY_TURN_SEC = 15;
 
 interface BjPartySeat {
   hand: PlayingCard[];

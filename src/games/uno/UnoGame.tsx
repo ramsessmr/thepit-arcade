@@ -493,7 +493,9 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     usePvpState<UnoPvpState>(pvp, createInitialUnoState);
 
   const [pendingWildCard, setPendingWildCard] = useState<UnoCard | null>(null);
+  const [turnSecLeft, setTurnSecLeft] = useState(15);
   const finishedRef = useRef(false);
+  const timeoutKeyRef = useRef('');
 
   const mySeat = pvp.mySeat;
   const oppSeat: 0 | 1 = mySeat === 0 ? 1 : 0;
@@ -666,6 +668,46 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     }, 680);
     return () => window.clearTimeout(t);
   }, [pvp.isBot, ready, state]);
+
+  // 15-second per-turn countdown (at 0s: auto-draw 1 card and pass turn)
+  useEffect(() => {
+    setTurnSecLeft(15);
+    if (!ready || !state || finishedRef.current) return;
+    const isMine = state.turnSeat === mySeat;
+    if (!isMine) return;
+    const key = `${state.discardPile.length}-${state.hands[mySeat].length}-${state.hasDrawnThisTurn}`;
+    const id = window.setInterval(() => {
+      setTurnSecLeft((prev) => {
+        if (prev <= 1) {
+          if (timeoutKeyRef.current !== key) {
+            timeoutKeyRef.current = key;
+            sound.click();
+            const res = drawFromDeck(state.deck, state.discardPile, 1);
+            const drawn = res.drawn[0];
+            const nextMyHand = drawn ? [...state.hands[mySeat], drawn] : state.hands[mySeat];
+            const nextHands: [UnoCard[], UnoCard[]] =
+              mySeat === 0 ? [nextMyHand, state.hands[1]] : [state.hands[0], nextMyHand];
+            const nextUnoSafe: [boolean, boolean] = [...state.unoSafe] as [boolean, boolean];
+            nextUnoSafe[mySeat] = false;
+            setPendingWildCard(null);
+            void commitState({
+              ...state,
+              hands: nextHands,
+              deck: res.nextDeck,
+              discardPile: res.nextDiscard,
+              unoSafe: nextUnoSafe,
+              turnSeat: oppSeat,
+              hasDrawnThisTurn: false,
+              statusMsg: `⏰ ${pvp.myName} timed out (15s) — drew 1 card.`,
+            });
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [ready, state?.turnSeat, state?.discardPile.length, state?.hasDrawnThisTurn, mySeat]);
 
   if (!ready || !state) {
     return (
@@ -947,8 +989,19 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
       {/* TURN STATUS PILL */}
       <div className="uno-banner-wrap">
-        <div className={`uno-turn-banner ${isMyTurn ? 'is-mine' : ''}`}>
+        <div className={`uno-turn-banner ${isMyTurn ? 'is-mine' : ''}`} style={{ display: 'inline-flex', alignItems: 'center', gap: 10 }}>
           <span>{turnPrompt}</span>
+          {isMyTurn && (
+            <span
+              className="mono"
+              style={{
+                color: turnSecLeft <= 5 ? '#FF4557' : '#C8FF2E',
+                fontWeight: 900,
+              }}
+            >
+              ⏱ {turnSecLeft}s
+            </span>
+          )}
         </div>
         {state.statusMsg && (
           <div className="uno-event-note">{state.statusMsg}</div>

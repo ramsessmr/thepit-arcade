@@ -168,13 +168,13 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
   const [flagMode, setFlagMode] = useState(false);
   const [localFlags, setLocalFlags] = useState<Set<string>>(() => new Set());
-  const [moveSecondsLeft, setMoveSecondsLeft] = useState(30);
+  const [moveSecondsLeft, setMoveSecondsLeft] = useState(15);
   const finishedRef = useRef(false);
   const timeoutHandledRef = useRef<string>('');
 
-  // Reset 30-second countdown on every new move or new round
+  // Reset 15-second countdown on every new move or new round
   useEffect(() => {
-    setMoveSecondsLeft(30);
+    setMoveSecondsLeft(15);
   }, [state?.round, state?.turnNumber]);
 
   // 30s per-move countdown (pauses while waiting for opponent)
@@ -194,7 +194,7 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             const oppSeatIdx: 0 | 1 = pvp.mySeat === 0 ? 1 : 0;
             const nextScores: [number, number] = [...state.scores] as [number, number];
             nextScores[oppSeatIdx] += 1;
-            const banner = `⏰ ${pvp.myName} ran out of time (30s) on Move #${state.turnNumber}! ${pvp.opponentName} wins Round ${state.round}.`;
+            const banner = `⏰ ${pvp.myName} ran out of time (15s) on Move #${state.turnNumber}! ${pvp.opponentName} wins Round ${state.round}.`;
             const roundFinishedState: MinesweeperPvpState = {
               ...state,
               scores: nextScores,
@@ -204,7 +204,7 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             };
             sound.error();
             if (nextScores[oppSeatIdx] >= 2) {
-              const reason = `${pvp.myName} timed out (30s) — ${pvp.opponentName} wins Minesweeper (${nextScores[oppSeatIdx]}–${nextScores[pvp.mySeat]}).`;
+              const reason = `${pvp.myName} timed out (15s) — ${pvp.opponentName} wins Minesweeper (${nextScores[oppSeatIdx]}–${nextScores[pvp.mySeat]}).`;
               void commitState(roundFinishedState, { winnerSeat: oppSeatIdx, reason });
               if (!finishedRef.current) {
                 finishedRef.current = true;
@@ -599,9 +599,9 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
               <div
                 className="ms-led-box mono"
-                title="Move Timer (30s per move)"
+                title="Move Timer (15s per move)"
                 style={
-                  moveSecondsLeft <= 7 && state.roundActive && !iAlreadyMoved
+                  moveSecondsLeft <= 5 && state.roundActive && !iAlreadyMoved
                     ? { color: '#FF5C5C', textShadow: '0 0 12px rgba(255, 60, 60, 0.95)' }
                     : undefined
                 }

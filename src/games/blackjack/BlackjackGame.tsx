@@ -4,7 +4,7 @@ import { defineGameModule, type GameComponentProps } from '../../core/types';
 import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
-const TURN_SECONDS = 10;
+const TURN_SECONDS = 15;
 const TARGET_WINS = 3;
 
 type PlayerHandStatus = 'waiting' | 'thinking' | 'stood' | 'bust';

@@ -122,6 +122,7 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   }));
 
   const [selected, setSelected] = useState<{ r: number; c: number } | null>(null);
+  const [turnSecLeft, setTurnSecLeft] = useState(15);
   const finishedRef = useRef(false);
 
   const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
@@ -235,6 +236,46 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     }
   };
 
+  // 15-second per-turn timer (at 0s: auto-play a random legal move to end turn)
+  useEffect(() => {
+    setTurnSecLeft(15);
+    if (!isMyTurn || !state || myMoves.length === 0) return;
+    const id = window.setInterval(() => {
+      setTurnSecLeft((prev) => {
+        if (prev <= 1) {
+          const mv = myMoves[Math.floor(Math.random() * myMoves.length)];
+          if (mv) {
+            sound.move();
+            const { next, promoted } = applyCheckersMove(state.board, mv);
+            const otherSeat: 0 | 1 = pvp.mySeat === 0 ? 1 : 0;
+            if (mv.captured && !promoted) {
+              const more = getPieceCaptures(next, mv.toR, mv.toC);
+              if (more.length > 0) {
+                setSelected({ r: mv.toR, c: mv.toC });
+                void commitState({ board: next, turnSeat: pvp.mySeat, chainPiece: { r: mv.toR, c: mv.toC } });
+                return 15;
+              }
+            }
+            setSelected(null);
+            const oppLegal = getAllMoves(next, otherSeat);
+            const counts = countPieces(next);
+            const oppCount = otherSeat === 0 ? counts.s0 : counts.s1;
+            if (oppCount === 0 || oppLegal.length === 0) {
+              const reason = `${pvp.myName} captured or blocked all opponent pieces!`;
+              void commitState({ board: next, turnSeat: otherSeat, chainPiece: null }, { winnerSeat: pvp.mySeat, reason });
+              finishOnce('win', reason);
+            } else {
+              void commitState({ board: next, turnSeat: otherSeat, chainPiece: null });
+            }
+          }
+          return 0;
+        }
+        return prev - 1;
+      });
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, [isMyTurn, state?.turnSeat, state?.chainPiece?.r, state?.chainPiece?.c, myMoves.length]);
+
   if (!ready || !state) {
     return (
       <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
@@ -253,7 +294,7 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   return (
     <div className="game-surface">
       <div className="game-status-bar">
-        <div className="status-pill">
+        <div className="status-pill" style={{ gap: 10 }}>
           <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
           <span>
             {isMyTurn
@@ -264,6 +305,11 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                 : `Your turn (${pvp.mySeat === 0 ? 'Vermilion' : 'Ivory'})`
               : `Waiting for ${pvp.opponentName}...`}
           </span>
+          {isMyTurn && (
+            <span className="mono" style={{ fontWeight: 800, color: turnSecLeft <= 5 ? 'var(--danger)' : 'var(--accent)' }}>
+              ⏱ {turnSecLeft}s
+            </span>
+          )}
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
           <span className="elo-pill mono">You · {myCount}</span>
