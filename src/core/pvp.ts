@@ -214,10 +214,11 @@ export function useOpponentPresence(
 
     const scheduleOpponentOffline = () => {
       if (!oppSeenRef.current || debounceRef.current) return;
+      const leftAt = Date.now();
       debounceRef.current = window.setTimeout(() => {
         debounceRef.current = null;
-        setDisconnectedAt((prev) => prev ?? Date.now());
-      }, 3000);
+        setDisconnectedAt((prev) => prev ?? leftAt);
+      }, 2200);
     };
 
     channel
