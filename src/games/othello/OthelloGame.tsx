@@ -223,6 +223,7 @@ const OthelloGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
       <div
         style={{
+          width: '100%',
           maxWidth: 480,
           margin: '0 auto',
           display: 'grid',
@@ -250,7 +251,10 @@ const OthelloGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                 style={{
                   width: '100%',
                   height: '100%',
-                  aspectRatio: '1 / 1',
+                  minWidth: 0,
+                  minHeight: 0,
+                  padding: 0,
+                  border: 'none',
                   borderRadius: 6,
                   background: isValid ? '#1E3A2D' : '#182D24',
                   display: 'grid',
@@ -263,10 +267,11 @@ const OthelloGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                   <div
                     style={{
                       width: '76%',
-                      height: '76%',
+                      aspectRatio: '1 / 1',
                       borderRadius: '50%',
                       background: cell === 1 ? '#10B981' : '#F4F4F6',
                       border: cell === 1 ? '2px solid #059669' : '2px solid #CBD5E1',
+                      boxShadow: 'inset 0 -2px 4px rgba(0,0,0,0.25), 0 2px 5px rgba(0,0,0,0.35)',
                       transition: 'transform 0.16s ease, background 0.16s ease',
                     }}
                   />

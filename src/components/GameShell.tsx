@@ -9,8 +9,17 @@ import {
 } from '../core/ranking';
 import { GAME_QUICK_TIPS } from '../core/gameTips';
 import { supabase, type MatchmakingOpponent } from '../core/supabase';
+import { WinterSnowfall } from './WinterSnowfall';
 import { sound } from '../core/sound';
 import type { ActiveDuelConfig } from './FriendsView';
+
+const ARENA_QUOTES = [
+  'Control the center, command ThePit.',
+  'Every move is a promise. Every blunder is a lesson.',
+  'Patience beats speed. Precision beats both.',
+  'Play the board, not the ego.',
+  'One clean move can flip an entire match.',
+];
 
 const QUICK_EMOTES = [
   'gg',
@@ -63,6 +72,11 @@ export const GameShell: React.FC<GameShellProps> = ({
   const frame = getFrameById(profile.customization.frameId);
   const nameColor = getNameColorById(profile.customization.nameColorId);
   const tip = GAME_QUICK_TIPS[game.id];
+  const arenaQuote =
+    ARENA_QUOTES[
+      Math.abs(roomId.split('').reduce((acc, ch) => acc + ch.charCodeAt(0), 0)) %
+        ARENA_QUOTES.length
+    ];
 
   // Auto-hide the 1-sentence rules tip + mini diagram after 4 seconds (always reopenable via ?)
   useEffect(() => {
@@ -151,7 +165,34 @@ export const GameShell: React.FC<GameShellProps> = ({
   }, [profile.turnTimerSec, matchFinished]);
 
   return (
-    <div>
+    <div style={{ position: 'relative', minHeight: '100vh' }}>
+      <WinterSnowfall />
+
+      {/* Subtle PC Side Border Decorations (Visible on wide screens >= 1320px) */}
+      <aside className="arena-side-rail left" aria-hidden="true">
+        <div className="arena-rail-emblems">
+          <span>♞</span>
+          <span>⛀</span>
+          <span>◉</span>
+          <span>🃏</span>
+        </div>
+        <div className="arena-rail-divider" />
+        <p className="arena-rail-quote">&ldquo;{arenaQuote}&rdquo;</p>
+      </aside>
+
+      <aside className="arena-side-rail right" aria-hidden="true">
+        <div className="arena-rail-tag mono">THEPIT · 1v1</div>
+        <div className="arena-rail-divider" />
+        <div className="arena-rail-emblems">
+          <span>🎴</span>
+          <span>💣</span>
+          <span>🔴</span>
+          <span>♛</span>
+        </div>
+        <div className="arena-rail-divider" />
+        <div className="arena-rail-sub mono">WINTER SEASON</div>
+      </aside>
+
       <header className="shell-topbar">
         <div className="shell-topbar-inner">
           <div className="shell-topbar-left">

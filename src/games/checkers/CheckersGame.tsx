@@ -273,6 +273,7 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
       <div
         style={{
+          width: '100%',
           maxWidth: 480,
           margin: '0 auto',
           display: 'grid',
@@ -301,7 +302,10 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                 style={{
                   width: '100%',
                   height: '100%',
-                  aspectRatio: '1 / 1',
+                  minWidth: 0,
+                  minHeight: 0,
+                  padding: 0,
+                  border: 'none',
                   position: 'relative',
                   display: 'grid',
                   placeItems: 'center',
@@ -318,8 +322,8 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                 {cell !== 0 && (
                   <div
                     style={{
-                      width: '72%',
-                      height: '72%',
+                      width: '74%',
+                      aspectRatio: '1 / 1',
                       borderRadius: '50%',
                       display: 'grid',
                       placeItems: 'center',
@@ -330,6 +334,7 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                         : cell > 0
                         ? '2px solid #B63820'
                         : '2px solid #A8A59D',
+                      boxShadow: 'inset 0 -3px 5px rgba(0,0,0,0.28), 0 2px 5px rgba(0,0,0,0.35)',
                       fontWeight: 800,
                       fontSize: '0.95rem',
                     }}
@@ -341,7 +346,7 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                   <span
                     style={{
                       width: '28%',
-                      height: '28%',
+                      aspectRatio: '1 / 1',
                       borderRadius: '50%',
                       background: '#34D399',
                     }}

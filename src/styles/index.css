@@ -1895,6 +1895,76 @@ body {
   box-shadow: 0 0 14px rgba(250, 204, 21, 0.28);
 }
 
+/* Subtle PC Side Border Rails inside Live Arena */
+.arena-side-rail {
+  display: none;
+}
+
+@media (min-width: 1320px) {
+  .arena-side-rail {
+    position: fixed;
+    top: 96px;
+    bottom: 40px;
+    width: 112px;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 18px;
+    pointer-events: none;
+    z-index: 1;
+    opacity: 0.42;
+  }
+
+  .arena-side-rail.left {
+    left: 20px;
+  }
+
+  .arena-side-rail.right {
+    right: 20px;
+  }
+
+  .arena-rail-emblems {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 16px;
+    font-size: 1.45rem;
+    filter: grayscale(0.4);
+  }
+
+  .arena-rail-divider {
+    width: 1px;
+    height: 44px;
+    background: linear-gradient(180deg, transparent, var(--border-strong), transparent);
+  }
+
+  .arena-rail-quote {
+    margin: 0;
+    text-align: center;
+    font-size: 0.72rem;
+    line-height: 1.5;
+    color: var(--ink-3);
+    font-style: italic;
+    max-width: 104px;
+  }
+
+  .arena-rail-tag,
+  .arena-rail-sub {
+    writing-mode: vertical-rl;
+    text-orientation: mixed;
+    font-size: 0.68rem;
+    letter-spacing: 0.18em;
+    color: var(--ink-3);
+    font-weight: 700;
+  }
+}
+
+.game-stage {
+  position: relative;
+  z-index: 2;
+}
+
 .name-anim-flame {
   background: linear-gradient(90deg, #EF4444, #F97316, #FDE047, #EF4444);
   background-size: 220% 220%;
