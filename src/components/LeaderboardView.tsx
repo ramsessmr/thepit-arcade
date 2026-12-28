@@ -216,7 +216,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
                         </div>
                         <div>
                           <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
-                            <span style={{ fontWeight: 700, color: entry.nameColorHex }}>
+                            <span
+                              className={entry.nameColorClass}
+                              style={{ fontWeight: 700, color: entry.nameColorClass ? undefined : entry.nameColorHex }}
+                            >
                               {entry.displayName}
                             </span>
                             {entry.isUser && (
@@ -242,10 +245,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
                     </td>
                     <td>
                       <span
-                        className="tier-chip"
-                        style={{ background: entry.tier.bg, color: entry.tier.color }}
+                        className={`tier-chip ${entry.tier.isTopFlame ? 'rank-top-flame' : ''}`}
+                        style={{ background: entry.tier.bg, color: entry.tier.isTopFlame ? undefined : entry.tier.color }}
                       >
-                        {entry.tier.name}
+                        {entry.tier.isTopFlame ? '🔥 TOP' : entry.tier.name}
                       </span>
                     </td>
                     <td className="mono" style={{ textAlign: 'right', fontWeight: 700 }}>

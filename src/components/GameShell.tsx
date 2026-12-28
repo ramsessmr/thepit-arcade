@@ -140,11 +140,19 @@ export const GameShell: React.FC<GameShellProps> = ({
                   profile.customization.avatar
                 )}
               </span>
-              <span style={{ color: nameColor.hex }}>
+              <span
+                className={nameColor.cssClass}
+                style={{ color: nameColor.cssClass ? undefined : nameColor.hex }}
+              >
                 {profile.customization.displayName.trim() || 'Player'}
               </span>
               <span style={{ color: 'var(--ink-3)' }}>·</span>
-              <span style={{ color: tier.color }}>{tier.name}</span>
+              <span
+                className={tier.isTopFlame ? 'rank-top-flame' : undefined}
+                style={{ color: tier.isTopFlame ? undefined : tier.color }}
+              >
+                {tier.isTopFlame ? '🔥 TOP' : tier.name}
+              </span>
               <span className="mono">{profile.elo}</span>
             </div>
 

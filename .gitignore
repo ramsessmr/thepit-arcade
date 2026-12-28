@@ -4,3 +4,4 @@ dist
 .env
 .env.local
 *.log
+THEPIT_REDEEM_CODES.txt

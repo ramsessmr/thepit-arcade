@@ -18,6 +18,7 @@ export interface LeaderboardEntry {
   frameId: string;
   titleLabel: string;
   nameColorHex: string;
+  nameColorClass?: string;
   elo: number;
   tier: RankTier;
   wins: number;
@@ -41,6 +42,7 @@ function profileToGlobalEntry(acc: PlayerProfile, activeAccountId: string): Omit
     frameId: acc.customization.frameId,
     titleLabel: titleObj.id === 'dev' ? '[DEV]' : titleObj.label,
     nameColorHex: colorObj.hex,
+    nameColorClass: colorObj.cssClass,
     elo: acc.elo,
     tier: getRankTier(acc.elo),
     wins: acc.totalWins,
@@ -91,6 +93,7 @@ export function getPerGameTop100(
         frameId: acc.customization.frameId,
         titleLabel: titleObj.id === 'dev' ? '[DEV]' : titleObj.label,
         nameColorHex: colorObj.hex,
+        nameColorClass: colorObj.cssClass,
         elo: gameElo,
         tier: getRankTier(gameElo),
         wins: stats.wins,

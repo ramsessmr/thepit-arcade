@@ -39,6 +39,33 @@ const SESSION_ALIVE_KEY = 'thepit_session_alive';
 const BUGS_KEY = 'thepit_bug_reports_v1';
 const FRIENDS_PREFIX = 'thepit_friends_';
 
+const DAY_STREAK_PREFIX = 'thepit_daystreak_';
+
+function computeDailyStreak(accountId: string): { dayStreak: number; lastActiveDay: string } {
+  const today = new Date().toISOString().slice(0, 10);
+  try {
+    const raw = window.localStorage.getItem(`${DAY_STREAK_PREFIX}${accountId}`);
+    if (raw) {
+      const parsed = JSON.parse(raw) as { dayStreak: number; lastActiveDay: string };
+      if (parsed.lastActiveDay === today) return parsed;
+      const yesterday = new Date(Date.now() - 86400000).toISOString().slice(0, 10);
+      const nextStreak = parsed.lastActiveDay === yesterday ? parsed.dayStreak + 1 : 1;
+      const updated = { dayStreak: nextStreak, lastActiveDay: today };
+      window.localStorage.setItem(`${DAY_STREAK_PREFIX}${accountId}`, JSON.stringify(updated));
+      return updated;
+    }
+  } catch {
+    // Ignore
+  }
+  const initial = { dayStreak: 1, lastActiveDay: today };
+  try {
+    window.localStorage.setItem(`${DAY_STREAK_PREFIX}${accountId}`, JSON.stringify(initial));
+  } catch {
+    // Ignore
+  }
+  return initial;
+}
+
 function loadBugReports(): BugReportEntry[] {
   try {
     const raw = window.localStorage.getItem(BUGS_KEY);
@@ -121,8 +148,11 @@ export const App: React.FC = () => {
 
       if (cloudUser) {
         window.sessionStorage.setItem(SESSION_ALIVE_KEY, '1');
+        const ds = computeDailyStreak(cloudUser.accountId);
         setProfile({
           ...cloudUser,
+          dayStreak: ds.dayStreak,
+          lastActiveDay: ds.lastActiveDay,
           friends: loadSavedFriends(cloudUser.accountId),
         });
       } else {
@@ -168,8 +198,11 @@ export const App: React.FC = () => {
     if (res.ok && res.profile) {
       window.localStorage.setItem(REMEMBER_KEY, rememberMe ? 'true' : 'false');
       window.sessionStorage.setItem(SESSION_ALIVE_KEY, '1');
+      const ds = computeDailyStreak(res.profile.accountId);
       setProfile({
         ...res.profile,
+        dayStreak: ds.dayStreak,
+        lastActiveDay: ds.lastActiveDay,
         friends: loadSavedFriends(res.profile.accountId),
       });
       void fetchCloudLeaderboard().then(setCloudAccounts);

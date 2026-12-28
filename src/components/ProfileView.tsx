@@ -12,6 +12,7 @@ import {
   getNameColorById,
   getRankTier,
   getTitleById,
+  isDevAccount,
   type MatchCardThemeId,
   NAME_COLOR_OPTIONS,
   type PlayerProfile,
@@ -40,6 +41,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
   const activeTitle = getTitleById(customization.titleId);
   const activeColor = getNameColorById(customization.nameColorId);
   const tier = getRankTier(profile.elo);
+  const hasAllCosmetics = profile.supporterUnlocked || isDevAccount(profile);
 
   const patternClass =
     customization.bannerPatternId !== 'none'
@@ -123,11 +125,12 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           <div>
             <div style={{ display: 'flex', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
               <span
+                className={activeColor.cssClass}
                 style={{
                   fontFamily: 'var(--font-display)',
                   fontSize: '1.4rem',
                   fontWeight: 800,
-                  color: activeColor.hex,
+                  color: activeColor.cssClass ? undefined : activeColor.hex,
                   letterSpacing: '-0.02em',
                 }}
               >
@@ -137,10 +140,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 {profile.tag}
               </span>
               <span
-                className="tier-chip"
-                style={{ background: tier.bg, color: tier.color }}
+                className={`tier-chip ${tier.isTopFlame ? 'rank-top-flame' : ''}`}
+                style={{ background: tier.bg, color: tier.isTopFlame ? undefined : tier.color }}
               >
-                {tier.name} · {profile.elo}
+                {tier.isTopFlame ? '🔥 TOP' : tier.name} · {profile.elo}
               </span>
             </div>
             <div style={{ fontSize: '0.86rem', color: activeTitle.id === 'dev' ? 'var(--accent)' : 'var(--ink-2)', fontWeight: 700, marginTop: 2 }}>
@@ -303,38 +306,55 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
         <div className="editorial-card" style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
           <div>
             <h3 style={{ margin: '0 0 12px', fontFamily: 'var(--font-display)', fontSize: '1.05rem' }}>
-              Name Color
+              Name Colors &amp; Animated Styles
             </h3>
-            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(120px, 1fr))', gap: 8 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fill, minmax(150px, 1fr))', gap: 8 }}>
               {NAME_COLOR_OPTIONS.map((c) => {
+                const unlocked = c.isUnlocked(profile);
                 const selected = customization.nameColorId === c.id;
                 return (
                   <button
                     key={c.id}
                     type="button"
-                    onClick={() => selectPatch({ nameColorId: c.id })}
+                    disabled={!unlocked}
+                    onClick={() => unlocked && selectPatch({ nameColorId: c.id })}
                     style={{
                       display: 'flex',
-                      alignItems: 'center',
-                      gap: 8,
-                      padding: '8px 10px',
+                      flexDirection: 'column',
+                      alignItems: 'flex-start',
+                      gap: 3,
+                      padding: '9px 11px',
                       borderRadius: 9,
                       background: selected ? 'var(--surface-hover)' : 'var(--surface)',
                       border: selected ? '1.5px solid #F4F4F6' : '1px solid var(--border)',
                       fontSize: '0.82rem',
-                      fontWeight: 600,
+                      fontWeight: 700,
+                      textAlign: 'left',
                     }}
                   >
-                    <span
-                      style={{
-                        width: 14,
-                        height: 14,
-                        borderRadius: '50%',
-                        background: c.hex,
-                        flexShrink: 0,
-                      }}
-                    />
-                    <span>{c.name}</span>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 7, width: '100%' }}>
+                      <span
+                        style={{
+                          width: 12,
+                          height: 12,
+                          borderRadius: '50%',
+                          background: c.hex,
+                          flexShrink: 0,
+                        }}
+                      />
+                      <span className={c.cssClass} style={{ color: c.cssClass ? undefined : c.hex }}>
+                        {c.name}
+                      </span>
+                    </div>
+                    {!unlocked && c.unlockHint ? (
+                      <span style={{ fontSize: '0.7rem', color: 'var(--ink-3)', fontWeight: 500 }}>
+                        <Lock size={10} style={{ verticalAlign: 'middle' }} /> {c.unlockHint}
+                      </span>
+                    ) : c.animated ? (
+                      <span style={{ fontSize: '0.68rem', color: 'var(--accent)', fontWeight: 600 }}>
+                        Animated
+                      </span>
+                    ) : null}
                   </button>
                 );
               })}
@@ -396,7 +416,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
               100% aesthetic customization · Zero gameplay advantage
             </div>
           </div>
-          {!profile.supporterUnlocked && (
+          {!hasAllCosmetics && (
             <button type="button" className="btn btn-primary btn-sm" onClick={onOpenSupport}>
               <Heart size={13} /> Unlock Supporter Pack (€6.99)
             </button>
@@ -417,7 +437,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 { id: 'brass-felt', label: 'Brass & Felt', free: false },
               ] as Array<{ id: BoardSkinId; label: string; free: boolean }>
             ).map((opt) => {
-              const unlocked = opt.free || profile.supporterUnlocked;
+              const unlocked = opt.free || hasAllCosmetics;
               const selected = profile.cosmetics.boardSkin === opt.id;
               return (
                 <button
@@ -452,7 +472,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   { id: 'vintage', label: 'Vintage Brass', free: false },
                 ] as Array<{ id: CardDeckId; label: string; free: boolean }>
               ).map((opt) => {
-                const unlocked = opt.free || profile.supporterUnlocked;
+                const unlocked = opt.free || hasAllCosmetics;
                 const selected = profile.cosmetics.cardDeck === opt.id;
                 return (
                   <button
@@ -484,7 +504,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   { id: 'serif', label: 'Editorial Serif', free: false },
                 ] as Array<{ id: TileSetId; label: string; free: boolean }>
               ).map((opt) => {
-                const unlocked = opt.free || profile.supporterUnlocked;
+                const unlocked = opt.free || hasAllCosmetics;
                 const selected = profile.cosmetics.tileSet === opt.id;
                 return (
                   <button
@@ -519,7 +539,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   { id: 'arcade-crisp', label: 'Arcade Crisp', free: false },
                 ] as Array<{ id: SoundPackId; label: string; free: boolean }>
               ).map((opt) => {
-                const unlocked = opt.free || profile.supporterUnlocked;
+                const unlocked = opt.free || hasAllCosmetics;
                 const selected = profile.cosmetics.soundPack === opt.id;
                 return (
                   <button
@@ -552,7 +572,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                   { id: 'club-ticket', label: 'Club Ticket', free: false },
                 ] as Array<{ id: MatchCardThemeId; label: string; free: boolean }>
               ).map((opt) => {
-                const unlocked = opt.free || profile.supporterUnlocked;
+                const unlocked = opt.free || hasAllCosmetics;
                 const selected = profile.cosmetics.matchCardTheme === opt.id;
                 return (
                   <button

@@ -352,3 +352,152 @@ export async function adminUpdateCloudPlayer(
   if (error) return { ok: false, error: error.message };
   return { ok: true, row: data as CloudProfileRow };
 }
+
+export interface CloudFriendRequestItem {
+  requestId: string;
+  direction: 'incoming' | 'outgoing' | 'accepted';
+  status: 'pending' | 'accepted' | 'denied';
+  otherPlayer: {
+    id: string;
+    displayName: string;
+    tag: string;
+    avatar: string;
+    customAvatarUrl?: string;
+    frameId: string;
+    nameColorId: string;
+    elo: number;
+  };
+}
+
+export async function fetchCloudFriendsAndRequests(userId: string): Promise<{
+  accepted: CloudFriendRequestItem[];
+  incoming: CloudFriendRequestItem[];
+  outgoing: CloudFriendRequestItem[];
+}> {
+  if (!supabase) return { accepted: [], incoming: [], outgoing: [] };
+
+  const { data: reqs, error } = await supabase
+    .from('friend_requests')
+    .select('*')
+    .or(`sender_id.eq.${userId},receiver_id.eq.${userId}`)
+    .neq('status', 'denied')
+    .order('created_at', { ascending: false });
+
+  if (error || !reqs || reqs.length === 0) {
+    return { accepted: [], incoming: [], outgoing: [] };
+  }
+
+  const otherIds = Array.from(
+    new Set(reqs.map((r) => (r.sender_id === userId ? r.receiver_id : r.sender_id)))
+  );
+
+  const { data: profiles } = await supabase
+    .from('profiles')
+    .select('id, display_name, tag, elo, customization')
+    .in('id', otherIds);
+
+  const byId = new Map<string, Record<string, unknown>>();
+  for (const p of profiles || []) byId.set(p.id as string, p as Record<string, unknown>);
+
+  const accepted: CloudFriendRequestItem[] = [];
+  const incoming: CloudFriendRequestItem[] = [];
+  const outgoing: CloudFriendRequestItem[] = [];
+
+  for (const r of reqs) {
+    const otherId = r.sender_id === userId ? r.receiver_id : r.sender_id;
+    const prof = byId.get(otherId);
+    if (!prof) continue;
+    const cust = (prof.customization || {}) as Record<string, string>;
+    const item: CloudFriendRequestItem = {
+      requestId: r.id,
+      status: r.status,
+      direction:
+        r.status === 'accepted'
+          ? 'accepted'
+          : r.receiver_id === userId
+          ? 'incoming'
+          : 'outgoing',
+      otherPlayer: {
+        id: otherId,
+        displayName: (prof.display_name as string) || 'Player',
+        tag: (prof.tag as string) || '#0000',
+        avatar: cust.avatar || 'TP',
+        customAvatarUrl: cust.customAvatarUrl,
+        frameId: cust.frameId || 'minimal',
+        nameColorId: cust.nameColorId || 'ink',
+        elo: typeof prof.elo === 'number' ? prof.elo : 1000,
+      },
+    };
+    if (item.direction === 'accepted') accepted.push(item);
+    else if (item.direction === 'incoming') incoming.push(item);
+    else outgoing.push(item);
+  }
+
+  return { accepted, incoming, outgoing };
+}
+
+export async function sendCloudFriendRequest(
+  senderId: string,
+  rawQuery: string
+): Promise<{ ok: boolean; message: string }> {
+  if (!supabase) return { ok: false, message: 'Cloud database is not configured.' };
+  const q = rawQuery.trim();
+  if (!q) return { ok: false, message: 'Enter a player name or #TAG.' };
+
+  let nameQuery = q;
+  let tagQuery = '';
+  if (q.includes('#')) {
+    const parts = q.split('#');
+    nameQuery = parts[0].trim();
+    tagQuery = `#${parts[1].trim().toUpperCase()}`;
+  }
+
+  let req = supabase.from('profiles').select('id, display_name, tag').neq('id', senderId).limit(5);
+  if (tagQuery && nameQuery) {
+    req = req.ilike('display_name', nameQuery).ilike('tag', tagQuery);
+  } else if (tagQuery) {
+    req = req.ilike('tag', tagQuery);
+  } else {
+    req = req.ilike('display_name', q);
+  }
+
+  const { data: matches, error: findErr } = await req;
+  if (findErr) return { ok: false, message: findErr.message };
+  if (!matches || matches.length === 0) {
+    return { ok: false, message: `No registered player found for "${q}".` };
+  }
+
+  const target = matches[0];
+  const { error: insertErr } = await supabase.from('friend_requests').insert({
+    sender_id: senderId,
+    receiver_id: target.id,
+    status: 'pending',
+  });
+
+  if (insertErr) {
+    if (insertErr.code === '23505') {
+      return { ok: false, message: `A request or friendship with ${target.display_name}${target.tag} already exists.` };
+    }
+    return { ok: false, message: insertErr.message };
+  }
+
+  return { ok: true, message: `Friend request sent to ${target.display_name}${target.tag}!` };
+}
+
+export async function respondCloudFriendRequest(
+  requestId: string,
+  status: 'accepted' | 'denied'
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Not configured' };
+  const { error } = await supabase
+    .from('friend_requests')
+    .update({ status, updated_at: new Date().toISOString() })
+    .eq('id', requestId);
+  return error ? { ok: false, error: error.message } : { ok: true };
+}
+
+export async function deleteCloudFriendRequest(requestId: string): Promise<{ ok: boolean }> {
+  if (!supabase) return { ok: false };
+  const { error } = await supabase.from('friend_requests').delete().eq('id', requestId);
+  return { ok: !error };
+}

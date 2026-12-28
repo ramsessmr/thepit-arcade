@@ -1,14 +1,20 @@
-import React, { useMemo, useState } from 'react';
-import { Check, Copy, Dices, Swords, Trash2, UserPlus, X } from 'lucide-react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { Check, Copy, Dices, RefreshCw, Swords, Trash2, UserCheck, UserPlus, X } from 'lucide-react';
 import {
   type DuelMode,
   type FriendEntry,
-  generatePlayerTag,
   getFrameById,
   getNameColorById,
   getRankTier,
   type PlayerProfile,
 } from '../core/ranking';
+import {
+  type CloudFriendRequestItem,
+  deleteCloudFriendRequest,
+  fetchCloudFriendsAndRequests,
+  respondCloudFriendRequest,
+  sendCloudFriendRequest,
+} from '../core/supabase';
 import type { GameModule } from '../core/types';
 import { GAMES, pickRandomGame } from '../games/registry';
 import { sound } from '../core/sound';
@@ -25,22 +31,21 @@ export interface ActiveDuelConfig {
 
 interface FriendsViewProps {
   profile: PlayerProfile;
-  allAccounts: PlayerProfile[];
-  onAddFriend: (friend: FriendEntry) => void;
-  onRemoveFriend: (friendId: string) => void;
   onStartDuel: (duel: ActiveDuelConfig) => void;
 }
 
 export const FriendsView: React.FC<FriendsViewProps> = ({
   profile,
-  allAccounts,
-  onAddFriend,
-  onRemoveFriend,
   onStartDuel,
 }) => {
   const [inputVal, setInputVal] = useState('');
-  const [feedback, setFeedback] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ ok: boolean; message: string } | null>(null);
   const [copiedTag, setCopiedTag] = useState(false);
+  const [loading, setLoading] = useState(false);
+
+  const [accepted, setAccepted] = useState<CloudFriendRequestItem[]>([]);
+  const [incoming, setIncoming] = useState<CloudFriendRequestItem[]>([]);
+  const [outgoing, setOutgoing] = useState<CloudFriendRequestItem[]>([]);
 
   // Duel modal state
   const [duelTarget, setDuelTarget] = useState<FriendEntry | null>(null);
@@ -53,6 +58,35 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   } | null>(null);
   const [blindGame, setBlindGame] = useState<GameModule | null>(null);
 
+  const refreshFriends = async () => {
+    setLoading(true);
+    const data = await fetchCloudFriendsAndRequests(profile.accountId);
+    setAccepted(data.accepted);
+    setIncoming(data.incoming);
+    setOutgoing(data.outgoing);
+    setLoading(false);
+  };
+
+  useEffect(() => {
+    void refreshFriends();
+  }, [profile.accountId]);
+
+  const acceptedAsFriends: FriendEntry[] = useMemo(
+    () =>
+      accepted.map((item) => ({
+        id: item.otherPlayer.id,
+        displayName: item.otherPlayer.displayName,
+        tag: item.otherPlayer.tag,
+        avatar: item.otherPlayer.avatar,
+        frameId: item.otherPlayer.frameId,
+        nameColorId: item.otherPlayer.nameColorId,
+        elo: item.otherPlayer.elo,
+        status: 'online',
+        favoriteGame: 'Chess Blitz',
+      })),
+    [accepted]
+  );
+
   const friendLeaderboard = useMemo(() => {
     const me = {
       id: profile.accountId,
@@ -60,26 +94,24 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       tag: profile.tag,
       elo: profile.elo,
       isMe: true,
-      avatar: profile.customization.avatar,
-      frameId: profile.customization.frameId,
-      nameColorId: profile.customization.nameColorId,
-      status: 'online' as const,
     };
-    const all = [
+    return [
       me,
-      ...profile.friends.map((f) => ({
-        ...f,
+      ...acceptedAsFriends.map((f) => ({
+        id: f.id,
+        displayName: f.displayName,
+        tag: f.tag,
+        elo: f.elo,
         isMe: false,
       })),
     ].sort((a, b) => b.elo - a.elo);
-    return all;
-  }, [profile]);
+  }, [profile, acceptedAsFriends]);
 
   const closestRival = useMemo(() => {
-    if (profile.friends.length === 0) return null;
-    let best = profile.friends[0];
+    if (acceptedAsFriends.length === 0) return null;
+    let best = acceptedAsFriends[0];
     let minDiff = Math.abs(best.elo - profile.elo);
-    for (const f of profile.friends) {
+    for (const f of acceptedAsFriends) {
       const d = Math.abs(f.elo - profile.elo);
       if (d < minDiff) {
         minDiff = d;
@@ -87,7 +119,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
       }
     }
     return { friend: best, diff: best.elo - profile.elo };
-  }, [profile]);
+  }, [profile.elo, acceptedAsFriends]);
 
   const handleCopyTag = () => {
     void navigator.clipboard?.writeText(`${profile.customization.displayName}${profile.tag}`);
@@ -96,75 +128,36 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
     window.setTimeout(() => setCopiedTag(false), 1600);
   };
 
-  const handleAddSubmit = (e: React.FormEvent) => {
+  const handleSendRequest = async (e: React.FormEvent) => {
     e.preventDefault();
-    const raw = inputVal.trim();
-    if (!raw) return;
-
-    const lower = raw.toLowerCase();
-    // Check if matches another local account by name or #TAG
-    const matchedLocal = allAccounts.find(
-      (a) =>
-        a.accountId !== profile.accountId &&
-        (a.customization.displayName.toLowerCase() === lower ||
-          a.tag.toLowerCase() === lower ||
-          `${a.customization.displayName}${a.tag}`.toLowerCase() === lower)
-    );
-
-    if (matchedLocal) {
-      if (profile.friends.some((f) => f.id === matchedLocal.accountId || f.tag === matchedLocal.tag)) {
-        sound.error();
-        setFeedback(`${matchedLocal.customization.displayName} is already in your friends list.`);
-        return;
-      }
+    if (!inputVal.trim()) return;
+    setFeedback(null);
+    const res = await sendCloudFriendRequest(profile.accountId, inputVal);
+    if (res.ok) {
       sound.rollSelect();
-      onAddFriend({
-        id: matchedLocal.accountId,
-        displayName: matchedLocal.customization.displayName,
-        tag: matchedLocal.tag,
-        avatar: matchedLocal.customization.avatar,
-        frameId: matchedLocal.customization.frameId,
-        nameColorId: matchedLocal.customization.nameColorId,
-        elo: matchedLocal.elo,
-        status: 'online',
-        favoriteGame: 'Chess Blitz',
-        isLocalAccount: true,
-      });
       setInputVal('');
-      setFeedback(`Added local account ${matchedLocal.customization.displayName}${matchedLocal.tag}!`);
-      return;
-    }
-
-    // Parse "Name#TAG" or plain Name / #TAG
-    let displayName = raw;
-    let tag = generatePlayerTag();
-    if (raw.includes('#')) {
-      const [n, t] = raw.split('#');
-      displayName = n.trim() || `PitRival_${t.slice(0, 3)}`;
-      tag = `#${t.trim().toUpperCase() || generatePlayerTag().slice(1)}`;
-    }
-
-    if (profile.friends.some((f) => f.displayName.toLowerCase() === displayName.toLowerCase() || f.tag === tag)) {
+      void refreshFriends();
+    } else {
       sound.error();
-      setFeedback('That friend or tag is already added.');
-      return;
     }
+    setFeedback(res);
+  };
 
-    sound.rollSelect();
-    const eloOffset = Math.round((Math.random() - 0.45) * 260);
-    onAddFriend({
-      id: `friend-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-      displayName,
-      tag,
-      avatar: ['♞', '♠', '◆', '⚡', '★', '◎'][Math.floor(Math.random() * 6)],
-      frameId: ['lime', 'vermilion', 'cobalt', 'gold', 'minimal'][Math.floor(Math.random() * 5)],
-      nameColorId: ['ink', 'lime', 'vermilion', 'cobalt', 'ochre'][Math.floor(Math.random() * 5)],
-      elo: Math.max(850, profile.elo + eloOffset),
-      status: Math.random() > 0.35 ? 'online' : 'in-match',
-      favoriteGame: pickRandomGame().title,
-    });
-    setInputVal('');
-    setFeedback(`Added ${displayName}${tag} to your friends!`);
+  const handleRespond = async (requestId: string, action: 'accepted' | 'denied') => {
+    sound.click();
+    const res = await respondCloudFriendRequest(requestId, action);
+    if (res.ok) {
+      if (action === 'accepted') sound.win();
+      void refreshFriends();
+    } else {
+      sound.error();
+    }
+  };
+
+  const handleRemove = async (requestId: string) => {
+    sound.click();
+    await deleteCloudFriendRequest(requestId);
+    void refreshFriends();
   };
 
   const openDuelModal = (friend: FriendEntry) => {
@@ -253,8 +246,8 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
   };
 
   return (
-    <div style={{ display: 'flex', flexDirection: 'column', gap: 24 }}>
-      {/* Top Row: Your Tag + Add Friend */}
+    <div style={{ display: 'flex', flexDirection: 'column', gap: 22 }}>
+      {/* Top Row: Your Tag + Send Friend Request */}
       <div
         style={{
           display: 'grid',
@@ -274,26 +267,29 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </span>
             </div>
             <div style={{ fontSize: '0.82rem', color: 'var(--ink-2)', marginTop: 4 }}>
-              Share your unique tag or switch local accounts in Settings to test duels.
+              Share your tag with friends so they can send you a friend request.
             </div>
           </div>
-          <div>
+          <div style={{ display: 'flex', gap: 8 }}>
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTag}>
               {copiedTag ? <Check size={14} /> : <Copy size={14} />}
               {copiedTag ? 'Copied!' : 'Copy Tag'}
+            </button>
+            <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshFriends()} disabled={loading}>
+              <RefreshCw size={13} /> {loading ? 'Refreshing...' : 'Refresh'}
             </button>
           </div>
         </div>
 
         <div className="editorial-card">
           <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
-            Add Friend by Name or #TAG
+            Send Friend Request by Name or #TAG
           </div>
-          <form onSubmit={handleAddSubmit} style={{ display: 'flex', gap: 8 }}>
+          <form onSubmit={handleSendRequest} style={{ display: 'flex', gap: 8 }}>
             <input
               type="text"
               className="text-input"
-              placeholder="e.g. Alex#F88X or RivalName"
+              placeholder="e.g. Alex#F88X or PlayerName"
               value={inputVal}
               onChange={(e) => {
                 setInputVal(e.target.value);
@@ -301,26 +297,85 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               }}
             />
             <button type="submit" className="btn btn-primary btn-sm" style={{ flexShrink: 0 }}>
-              <UserPlus size={15} /> Add
+              <UserPlus size={15} /> Send
             </button>
           </form>
           {feedback && (
-            <div style={{ marginTop: 10, fontSize: '0.82rem', color: 'var(--accent)', fontWeight: 600 }}>
-              {feedback}
+            <div
+              style={{
+                marginTop: 10,
+                fontSize: '0.82rem',
+                color: feedback.ok ? 'var(--accent)' : 'var(--danger)',
+                fontWeight: 600,
+              }}
+            >
+              {feedback.message}
             </div>
           )}
-          <div style={{ marginTop: 10, fontSize: '0.76rem', color: 'var(--ink-3)' }}>
-            Tip: Any local account you create in Settings can be added directly via its #TAG.
-          </div>
         </div>
       </div>
 
-      {/* Closest ELO Rival Highlight */}
+      {/* Incoming Friend Requests */}
+      {incoming.length > 0 && (
+        <div
+          className="editorial-card"
+          style={{ borderColor: 'rgba(198, 241, 53, 0.4)', display: 'flex', flexDirection: 'column', gap: 12 }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontWeight: 700, fontSize: '0.95rem' }}>
+            <UserCheck size={16} style={{ color: 'var(--accent)' }} />
+            Incoming Friend Requests ({incoming.length})
+          </div>
+          {incoming.map((req) => (
+            <div
+              key={req.requestId}
+              style={{
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 12,
+                padding: '10px 14px',
+                borderRadius: 10,
+                background: 'var(--surface-subtle)',
+                border: '1px solid var(--border)',
+                flexWrap: 'wrap',
+              }}
+            >
+              <div>
+                <strong>{req.otherPlayer.displayName}</strong>{' '}
+                <span className="mono" style={{ fontSize: '0.8rem', color: 'var(--accent)' }}>
+                  {req.otherPlayer.tag}
+                </span>{' '}
+                <span className="mono" style={{ fontSize: '0.8rem', color: 'var(--ink-3)', marginLeft: 8 }}>
+                  {req.otherPlayer.elo} ELO
+                </span>
+              </div>
+              <div style={{ display: 'flex', gap: 8 }}>
+                <button
+                  type="button"
+                  className="btn btn-success btn-sm"
+                  onClick={() => void handleRespond(req.requestId, 'accepted')}
+                >
+                  <Check size={14} /> Accept
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-danger btn-sm"
+                  onClick={() => void handleRespond(req.requestId, 'denied')}
+                >
+                  <X size={14} /> Deny
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
+
+      {/* Closest ELO Rival */}
       {closestRival && (
         <div
           className="editorial-card"
           style={{
-            padding: '18px 24px',
+            padding: '16px 22px',
             display: 'flex',
             alignItems: 'center',
             justifyContent: 'space-between',
@@ -329,7 +384,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
             borderColor: 'rgba(198, 241, 53, 0.35)',
           }}
         >
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexWrap: 'wrap' }}>
             <span className="tier-chip" style={{ background: 'var(--accent-muted)', color: 'var(--accent)' }}>
               Closest ELO Rival
             </span>
@@ -349,7 +404,7 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         </div>
       )}
 
-      {/* Main Split: Friends List + Friend Leaderboard */}
+      {/* Main Split: Accepted Friends + Friend Ladder */}
       <div
         style={{
           display: 'grid',
@@ -359,16 +414,13 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
         }}
       >
         {/* Friends Roster */}
-        <div className="editorial-card">
-          <div className="section-head" style={{ marginBottom: 14 }}>
-            <h3>Friends ({profile.friends.length})</h3>
-            <span style={{ fontSize: '0.8rem', color: 'var(--ink-3)' }}>
-              {profile.friends.filter((f) => f.status === 'online').length} online
-            </span>
+        <div className="editorial-card" style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+          <div className="section-head" style={{ marginBottom: 4 }}>
+            <h3>Friends ({accepted.length})</h3>
           </div>
 
           <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-            {profile.friends.length === 0 ? (
+            {accepted.length === 0 ? (
               <div
                 style={{
                   padding: '28px 16px',
@@ -380,85 +432,146 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                   fontSize: '0.86rem',
                 }}
               >
-                No friends added yet. Add a player by name or <span className="mono">#TAG</span> above to start 1v1 duels.
+                No friends yet. Send a friend request by name or <span className="mono">#TAG</span> above!
               </div>
             ) : (
-              profile.friends.map((friend) => {
-              const frame = getFrameById(friend.frameId);
-              const color = getNameColorById(friend.nameColorId);
-              const tier = getRankTier(friend.elo);
-              return (
-                <div
-                  key={friend.id}
-                  style={{
-                    display: 'flex',
-                    alignItems: 'center',
-                    justifyContent: 'space-between',
-                    gap: 12,
-                    padding: '12px 14px',
-                    borderRadius: 12,
-                    background: 'var(--surface-subtle)',
-                    border: '1px solid var(--border)',
-                    flexWrap: 'wrap',
-                  }}
-                >
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                    <div
-                      className="avatar-badge sm"
-                      style={{
-                        border: frame.border,
-                        background: frame.bg,
-                        color: '#F4F4F6',
-                      }}
-                    >
-                      {friend.avatar}
-                    </div>
-                    <div>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
-                        <span className={`presence-dot presence-${friend.status}`} title={friend.status} />
-                        <span style={{ fontWeight: 700, color: color.hex }}>{friend.displayName}</span>
-                        <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--ink-3)' }}>
-                          {friend.tag}
-                        </span>
-                        {friend.isLocalAccount && (
-                          <span className="tier-chip" style={{ background: '#23232B', color: 'var(--ink-2)' }}>
-                            Local
-                          </span>
+              accepted.map((item) => {
+                const p = item.otherPlayer;
+                const frame = getFrameById(p.frameId);
+                const color = getNameColorById(p.nameColorId);
+                const tier = getRankTier(p.elo);
+                const friendObj: FriendEntry = {
+                  id: p.id,
+                  displayName: p.displayName,
+                  tag: p.tag,
+                  avatar: p.avatar,
+                  frameId: p.frameId,
+                  nameColorId: p.nameColorId,
+                  elo: p.elo,
+                  status: 'online',
+                  favoriteGame: 'Chess Blitz',
+                };
+                return (
+                  <div
+                    key={item.requestId}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: 12,
+                      padding: '12px 14px',
+                      borderRadius: 12,
+                      background: 'var(--surface-subtle)',
+                      border: '1px solid var(--border)',
+                      flexWrap: 'wrap',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <div
+                        className="avatar-badge sm"
+                        style={{
+                          overflow: 'hidden',
+                          border: frame.border,
+                          background: frame.bg,
+                          color: '#F4F4F6',
+                        }}
+                      >
+                        {p.customAvatarUrl ? (
+                          <img
+                            src={p.customAvatarUrl}
+                            alt="Avatar"
+                            style={{ width: '100%', height: '100%', objectFit: 'cover', borderRadius: 'inherit', display: 'block' }}
+                          />
+                        ) : (
+                          p.avatar
                         )}
                       </div>
-                      <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginTop: 2 }}>
-                        <span style={{ color: tier.color, fontWeight: 600 }}>{tier.name}</span>{' '}
-                        <span className="mono">{friend.elo}</span> · {friend.status === 'in-match' ? `In ${friend.favoriteGame}` : friend.status}
+                      <div>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 7 }}>
+                          <span className="presence-dot presence-online" />
+                          <span
+                            className={color.cssClass}
+                            style={{ fontWeight: 700, color: color.cssClass ? undefined : color.hex }}
+                          >
+                            {p.displayName}
+                          </span>
+                          <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--ink-3)' }}>
+                            {p.tag}
+                          </span>
+                        </div>
+                        <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginTop: 2 }}>
+                          <span
+                            className={tier.isTopFlame ? 'rank-top-flame' : undefined}
+                            style={{ color: tier.isTopFlame ? undefined : tier.color, fontWeight: 600 }}
+                          >
+                            {tier.isTopFlame ? '🔥 TOP' : tier.name}
+                          </span>{' '}
+                          <span className="mono">{p.elo}</span>
+                        </div>
                       </div>
                     </div>
-                  </div>
 
-                  <div style={{ display: 'flex', gap: 8 }}>
-                    <button
-                      type="button"
-                      className="btn btn-primary btn-sm"
-                      onClick={() => openDuelModal(friend)}
-                    >
-                      <Swords size={14} /> Duel
-                    </button>
-                    <button
-                      type="button"
-                      className="icon-btn"
-                      style={{ width: 32, height: 32 }}
-                      aria-label={`Remove ${friend.displayName}`}
-                      onClick={() => {
-                        sound.click();
-                        onRemoveFriend(friend.id);
-                      }}
-                    >
-                      <Trash2 size={14} />
-                    </button>
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button
+                        type="button"
+                        className="btn btn-primary btn-sm"
+                        onClick={() => openDuelModal(friendObj)}
+                      >
+                        <Swords size={14} /> Duel
+                      </button>
+                      <button
+                        type="button"
+                        className="icon-btn"
+                        style={{ width: 32, height: 32 }}
+                        aria-label={`Remove ${p.displayName}`}
+                        onClick={() => void handleRemove(item.requestId)}
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    </div>
                   </div>
-                </div>
-              );
-            })
+                );
+              })
             )}
           </div>
+
+          {/* Pending Outgoing Requests */}
+          {outgoing.length > 0 && (
+            <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+              <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
+                Sent Requests ({outgoing.length})
+              </div>
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                {outgoing.map((req) => (
+                  <div
+                    key={req.requestId}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      padding: '8px 12px',
+                      borderRadius: 9,
+                      background: 'var(--surface-subtle)',
+                      border: '1px solid var(--border)',
+                      fontSize: '0.82rem',
+                    }}
+                  >
+                    <span>
+                      <strong>{req.otherPlayer.displayName}</strong>{' '}
+                      <span className="mono" style={{ color: 'var(--ink-3)' }}>{req.otherPlayer.tag}</span> · Pending
+                    </span>
+                    <button
+                      type="button"
+                      className="btn btn-ghost btn-sm"
+                      onClick={() => void handleRemove(req.requestId)}
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Friend Leaderboard */}
@@ -492,7 +605,12 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                     </span>
                   </div>
                   <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                    <span style={{ fontSize: '0.74rem', color: tier.color, fontWeight: 600 }}>{tier.badge}</span>
+                    <span
+                      className={tier.isTopFlame ? 'rank-top-flame' : undefined}
+                      style={{ fontSize: '0.74rem', color: tier.isTopFlame ? undefined : tier.color, fontWeight: 700 }}
+                    >
+                      {tier.badge}
+                    </span>
                     <span className="mono" style={{ fontWeight: 700 }}>{entry.elo}</span>
                   </div>
                 </div>
@@ -520,7 +638,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </button>
             </div>
 
-            {/* Mode Selector */}
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
               {(
                 [
@@ -555,7 +672,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               ))}
             </div>
 
-            {/* Game Picker (for Single, Bo3 Game 1, Draft) */}
             {duelMode !== 'blind' && (
               <div style={{ marginBottom: 16 }}>
                 <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
@@ -584,7 +700,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </div>
             )}
 
-            {/* Draft Coin-Flip Reveal */}
             {duelMode === 'draft' && draftResult && (
               <div
                 style={{
@@ -606,7 +721,6 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </div>
             )}
 
-            {/* Blind Pick Reveal */}
             {duelMode === 'blind' && (
               <div
                 style={{

@@ -1582,3 +1582,72 @@ input:focus-visible,
   background: linear-gradient(180deg, #FFFDF5 0%, #EDE5D0 100%);
   border-color: #C5A059;
 }
+
+/* =========================================================
+   TOP 100 Flame Rank & Animated Name Colors
+   ========================================================= */
+@keyframes gradientFlow {
+  0% { background-position: 0% 50%; }
+  50% { background-position: 100% 50%; }
+  100% { background-position: 0% 50%; }
+}
+
+@keyframes flameFlicker {
+  0%, 100% { filter: drop-shadow(0 0 6px rgba(239, 68, 68, 0.55)); }
+  50% { filter: drop-shadow(0 0 11px rgba(249, 115, 22, 0.85)); }
+}
+
+.rank-top-flame {
+  background: linear-gradient(90deg, #EF4444, #F97316, #FACC15, #EF4444);
+  background-size: 240% 240%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  font-weight: 800;
+  animation: gradientFlow 2.6s ease infinite, flameFlicker 1.8s ease-in-out infinite;
+}
+
+.name-anim-flame {
+  background: linear-gradient(90deg, #EF4444, #F97316, #FDE047, #EF4444);
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: gradientFlow 3s ease infinite;
+}
+
+.name-anim-aurora {
+  background: linear-gradient(90deg, #34D399, #38BDF8, #C084FC, #34D399);
+  background-size: 240% 240%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: gradientFlow 4s ease infinite;
+}
+
+.name-anim-gold {
+  background: linear-gradient(90deg, #B45309, #FACC15, #FEF08A, #D97706, #FACC15);
+  background-size: 240% 240%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: gradientFlow 3.4s ease infinite;
+}
+
+.name-anim-frost {
+  background: linear-gradient(90deg, #E0F2FE, #7DD3FC, #FFFFFF, #38BDF8, #E0F2FE);
+  background-size: 240% 240%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: gradientFlow 3.6s ease infinite;
+}
+
+.name-anim-lime {
+  background: linear-gradient(90deg, #C6F135, #FFFFFF, #84CC16, #C6F135);
+  background-size: 220% 220%;
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent !important;
+  animation: gradientFlow 2.8s ease infinite;
+}

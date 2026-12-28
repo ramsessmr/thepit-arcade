@@ -1,6 +1,6 @@
 import type { GameOutcome } from './types';
 
-export type RankTierName = 'Bronze' | 'Silver' | 'Gold' | 'Platinum' | 'Diamond';
+export type RankTierName = 'Bronze' | 'Silver' | 'Platinum' | 'Diamond' | 'Emerald' | 'TOP';
 
 export interface RankTier {
   name: RankTierName;
@@ -9,15 +9,28 @@ export interface RankTier {
   color: string;
   bg: string;
   badge: string;
+  isTopFlame?: boolean;
 }
 
 export const RANK_TIERS: RankTier[] = [
   { name: 'Bronze', minElo: 0, maxElo: 1049, color: '#D99B66', bg: 'rgba(217, 155, 102, 0.14)', badge: 'BRZ' },
   { name: 'Silver', minElo: 1050, maxElo: 1199, color: '#CBD5E1', bg: 'rgba(203, 213, 225, 0.14)', badge: 'SLV' },
-  { name: 'Gold', minElo: 1200, maxElo: 1399, color: '#FACC15', bg: 'rgba(250, 204, 21, 0.14)', badge: 'GLD' },
-  { name: 'Platinum', minElo: 1400, maxElo: 1599, color: '#38BDF8', bg: 'rgba(56, 189, 248, 0.14)', badge: 'PLT' },
-  { name: 'Diamond', minElo: 1600, maxElo: null, color: '#C6F135', bg: 'rgba(198, 241, 53, 0.15)', badge: 'DMD' },
+  { name: 'Platinum', minElo: 1200, maxElo: 1399, color: '#38BDF8', bg: 'rgba(56, 189, 248, 0.14)', badge: 'PLT' },
+  { name: 'Diamond', minElo: 1400, maxElo: 1599, color: '#A78BFA', bg: 'rgba(167, 139, 250, 0.16)', badge: 'DMD' },
+  { name: 'Emerald', minElo: 1600, maxElo: 1799, color: '#10B981', bg: 'rgba(16, 185, 129, 0.16)', badge: 'EMR' },
+  { name: 'TOP', minElo: 1800, maxElo: null, color: '#EF4444', bg: 'rgba(239, 68, 68, 0.16)', badge: '🔥 TOP', isTopFlame: true },
 ];
+
+export function isDevAccount(p: PlayerProfile): boolean {
+  return p.role === 'dev' || p.redeemedCodes.includes('PIT-DEV-9X4K-7Q2M-2026');
+}
+
+/** Free Christmas / Winter holiday window: Dec 1 through Jan 15 (inclusive) */
+export function isHolidayFreeWindow(now = new Date()): boolean {
+  const m = now.getMonth() + 1; // 1..12
+  const d = now.getDate();
+  return m === 12 || (m === 1 && d <= 15);
+}
 
 export type DuelMode = 'single' | 'bo3' | 'draft' | 'blind';
 
@@ -53,6 +66,10 @@ export interface NameColorOption {
   id: string;
   name: string;
   hex: string;
+  cssClass?: string;
+  animated?: boolean;
+  unlockHint?: string;
+  isUnlocked: (p: PlayerProfile) => boolean;
 }
 
 export interface BannerPatternOption {
@@ -81,19 +98,85 @@ export const AVATAR_OPTIONS = ['TP', '♞', '♠', '◆', '◎', '✦', '▲', '
 export const FRAME_OPTIONS: FrameOption[] = [
   { id: 'minimal', name: 'Hairline', border: '1.5px solid #3A3A44', bg: '#18181E', isUnlocked: () => true },
   { id: 'ink', name: 'Chalk Edge', border: '2px solid #F4F4F6', bg: '#16161B', isUnlocked: () => true },
-  { id: 'lime', name: 'ThePit Lime', border: '2px solid #C6F135', ring: '0 0 0 3px rgba(198, 241, 53, 0.2)', bg: '#181E0E', isUnlocked: () => true },
-  { id: 'vermilion', name: 'Vermilion', border: '2px solid #E55336', ring: '0 0 0 3px rgba(229, 83, 54, 0.2)', bg: '#241513', isUnlocked: () => true },
-  { id: 'cobalt', name: 'Cobalt Precision', border: '2px solid #60A5FA', ring: '0 0 0 3px rgba(96, 165, 250, 0.2)', bg: '#121B2B', unlockHint: 'Reach Level 2', isUnlocked: (p) => p.level >= 2 },
-  { id: 'slate-forge', name: 'Slate Forge', border: '2px solid #A1A1AA', ring: '0 0 0 3px rgba(161, 161, 170, 0.2)', bg: '#18181D', unlockHint: 'Reach Level 5', isUnlocked: (p) => p.level >= 5 },
-  { id: 'gold', name: 'Gold Atelier', border: '2.5px solid #FACC15', ring: '0 0 0 3px rgba(250, 204, 21, 0.2)', bg: '#231E0E', unlockHint: 'Reach 1200 ELO (Gold)', isUnlocked: (p) => p.elo >= 1200 },
-  { id: 'obsidian', name: 'Obsidian Crown', border: '2.5px solid #C084FC', ring: '0 0 0 3px rgba(192, 132, 252, 0.22)', bg: '#1E1429', unlockHint: 'Win 3 matches in a row', isUnlocked: (p) => p.bestWinStreak >= 3 },
+  {
+    id: 'christmas-2026',
+    name: 'Christmas Frost',
+    border: '2.5px solid #DC2626',
+    ring: '0 0 0 3px rgba(34, 197, 94, 0.45), 0 0 12px rgba(250, 204, 21, 0.25)',
+    bg: '#1D1214',
+    unlockHint: 'Free until Jan 15',
+    isUnlocked: (p) => isDevAccount(p) || isHolidayFreeWindow() || p.redeemedCodes.includes('PIT-FRAME-WINTER-2026'),
+  },
+  {
+    id: 'lime',
+    name: 'ThePit Lime',
+    border: '2px solid #C6F135',
+    ring: '0 0 0 3px rgba(198, 241, 53, 0.2)',
+    bg: '#181E0E',
+    unlockHint: 'Reach Level 2',
+    isUnlocked: (p) => isDevAccount(p) || p.level >= 2,
+  },
+  {
+    id: 'vermilion',
+    name: 'Vermilion',
+    border: '2px solid #E55336',
+    ring: '0 0 0 3px rgba(229, 83, 54, 0.2)',
+    bg: '#241513',
+    unlockHint: '3-Day Streak',
+    isUnlocked: (p) => isDevAccount(p) || (p.dayStreak || 1) >= 3,
+  },
+  {
+    id: 'cobalt',
+    name: 'Cobalt Precision',
+    border: '2px solid #60A5FA',
+    ring: '0 0 0 3px rgba(96, 165, 250, 0.2)',
+    bg: '#121B2B',
+    unlockHint: 'Reach Platinum (1200 ELO)',
+    isUnlocked: (p) => isDevAccount(p) || p.elo >= 1200,
+  },
+  {
+    id: 'slate-forge',
+    name: 'Slate Forge',
+    border: '2px solid #A1A1AA',
+    ring: '0 0 0 3px rgba(161, 161, 170, 0.2)',
+    bg: '#18181D',
+    unlockHint: 'Reach Level 5',
+    isUnlocked: (p) => isDevAccount(p) || p.level >= 5,
+  },
+  {
+    id: 'diamond-prism',
+    name: 'Diamond Prism',
+    border: '2.5px solid #A78BFA',
+    ring: '0 0 0 3px rgba(167, 139, 250, 0.24)',
+    bg: '#1B1528',
+    unlockHint: 'Reach Diamond (1400 ELO)',
+    isUnlocked: (p) => isDevAccount(p) || p.elo >= 1400,
+  },
+  {
+    id: 'emerald-crest',
+    name: 'Emerald Crest',
+    border: '2.5px solid #10B981',
+    ring: '0 0 0 3px rgba(16, 185, 129, 0.24)',
+    bg: '#0E1F18',
+    unlockHint: 'Reach Emerald (1600 ELO)',
+    isUnlocked: (p) => isDevAccount(p) || p.elo >= 1600,
+  },
+  {
+    id: 'top-flame',
+    name: 'TOP Inferno',
+    border: '2.5px solid #EF4444',
+    ring: '0 0 0 3px rgba(249, 115, 22, 0.32)',
+    bg: '#24110E',
+    unlockHint: 'Reach TOP (1800 ELO)',
+    isUnlocked: (p) => isDevAccount(p) || p.elo >= 1800,
+  },
   {
     id: 'supporter-brass',
     name: 'Supporter Brass',
     border: '2px solid #C5A059',
     bg: '#191713',
     unlockHint: 'Supporter Pack (€6.99)',
-    isUnlocked: (p) => p.supporterUnlocked,
+    isUnlocked: (p) => isDevAccount(p) || p.supporterUnlocked,
   },
   {
     id: 'pit-regular',
@@ -102,7 +185,7 @@ export const FRAME_OPTIONS: FrameOption[] = [
     ring: '0 0 0 2px rgba(148, 163, 184, 0.2)',
     bg: '#16181D',
     unlockHint: 'Supporter Pack (€6.99)',
-    isUnlocked: (p) => p.supporterUnlocked,
+    isUnlocked: (p) => isDevAccount(p) || p.supporterUnlocked,
   },
   {
     id: 'dev-frame',
@@ -111,31 +194,102 @@ export const FRAME_OPTIONS: FrameOption[] = [
     ring: '0 0 0 4px rgba(198, 241, 53, 0.28)',
     bg: '#0E150A',
     unlockHint: 'Redeem secret DEV code',
-    isUnlocked: (p) => p.redeemedCodes.includes('PIT-DEV-9X4K-7Q2M-2026'),
+    isUnlocked: (p) => isDevAccount(p),
   },
 ];
 
 export const TITLE_OPTIONS: TitleOption[] = [
   { id: 'challenger', label: 'Pit Challenger', isUnlocked: () => true },
-  { id: 'tactician', label: 'Blitz Tactician', isUnlocked: () => true },
-  { id: 'card-shark', label: 'Card Shark', isUnlocked: () => true },
-  { id: 'architect', label: 'Board Architect', isUnlocked: () => true },
-  { id: 'sweeper', label: 'Mine Sweeper', isUnlocked: () => true },
-  { id: 'streak-hunter', label: 'Streak Hunter', unlockHint: 'Reach a 2-win streak', isUnlocked: (p) => p.bestWinStreak >= 2 },
-  { id: 'high-roller', label: 'High Roller', unlockHint: 'Reach Level 3', isUnlocked: (p) => p.level >= 3 },
-  { id: 'veteran', label: 'Pit Veteran', unlockHint: 'Reach Level 5', isUnlocked: (p) => p.level >= 5 },
-  { id: 'grandmaster', label: 'Pit Grandmaster', unlockHint: 'Reach 1400 ELO (Platinum)', isUnlocked: (p) => p.elo >= 1400 },
+  { id: 'newcomer', label: 'Arena Rookie', isUnlocked: () => true },
+  {
+    id: 'winter-champ',
+    label: 'Winter Champion',
+    unlockHint: 'Free until Jan 15',
+    isUnlocked: (p) => isDevAccount(p) || isHolidayFreeWindow(),
+  },
+  { id: 'tactician', label: 'Blitz Tactician', unlockHint: 'Reach Level 2', isUnlocked: (p) => isDevAccount(p) || p.level >= 2 },
+  { id: 'card-shark', label: 'Card Shark', unlockHint: 'Reach Level 4', isUnlocked: (p) => isDevAccount(p) || p.level >= 4 },
+  { id: 'architect', label: 'Board Architect', unlockHint: 'Reach Level 6', isUnlocked: (p) => isDevAccount(p) || p.level >= 6 },
+  { id: 'veteran', label: 'Pit Veteran', unlockHint: 'Reach Level 8', isUnlocked: (p) => isDevAccount(p) || p.level >= 8 },
+  { id: 'daily-grinder', label: 'Daily Grinder', unlockHint: '3-Day Streak', isUnlocked: (p) => isDevAccount(p) || (p.dayStreak || 1) >= 3 },
+  { id: 'unstoppable', label: 'Unstoppable', unlockHint: '7-Day Streak', isUnlocked: (p) => isDevAccount(p) || (p.dayStreak || 1) >= 7 },
+  { id: 'streak-hunter', label: 'Streak Hunter', unlockHint: '3-Win Streak', isUnlocked: (p) => isDevAccount(p) || p.bestWinStreak >= 3 },
+  { id: 'platinum-ace', label: 'Platinum Ace', unlockHint: 'Reach Platinum (1200 ELO)', isUnlocked: (p) => isDevAccount(p) || p.elo >= 1200 },
+  { id: 'grandmaster', label: 'Diamond Mind', unlockHint: 'Reach Diamond (1400 ELO)', isUnlocked: (p) => isDevAccount(p) || p.elo >= 1400 },
+  { id: 'emerald-master', label: 'Emerald Master', unlockHint: 'Reach Emerald (1600 ELO)', isUnlocked: (p) => isDevAccount(p) || p.elo >= 1600 },
+  {
+    id: 'apex-top100',
+    label: 'Apex Top 100',
+    unlockHint: 'Reach TOP (1800 ELO)',
+    isUnlocked: (p) => isDevAccount(p) || p.elo >= 1800 || p.redeemedCodes.includes('PIT-TITLE-APEX-TOP100'),
+  },
   {
     id: 'founder',
     label: 'Pit Founder',
     unlockHint: 'Redeem Founder code',
-    isUnlocked: (p) => p.redeemedCodes.includes('THEPIT-FOUNDER-88'),
+    isUnlocked: (p) => isDevAccount(p) || p.redeemedCodes.includes('THEPIT-FOUNDER-88') || p.supporterUnlocked,
   },
   {
     id: 'dev',
     label: 'DEV',
     unlockHint: 'Redeem secret DEV code',
-    isUnlocked: (p) => p.redeemedCodes.includes('PIT-DEV-9X4K-7Q2M-2026'),
+    isUnlocked: (p) => isDevAccount(p),
+  },
+];
+
+export const NAME_COLOR_OPTIONS: NameColorOption[] = [
+  { id: 'ink', name: 'Chalk White', hex: '#F4F4F6', isUnlocked: () => true },
+  { id: 'stone', name: 'Warm Stone', hex: '#D4D4D8', isUnlocked: () => true },
+  { id: 'cobalt', name: 'Sky Blue', hex: '#60A5FA', isUnlocked: () => true },
+  { id: 'vermilion', name: 'Vermilion', hex: '#FB7155', unlockHint: 'Reach Level 2', isUnlocked: (p) => isDevAccount(p) || p.level >= 2 },
+  { id: 'forest', name: 'Emerald', hex: '#34D399', unlockHint: 'Reach Level 4', isUnlocked: (p) => isDevAccount(p) || p.level >= 4 },
+  { id: 'lime', name: 'Pit Lime', hex: '#C6F135', unlockHint: 'Reach Level 5', isUnlocked: (p) => isDevAccount(p) || p.level >= 5 },
+  { id: 'ochre', name: 'Warm Gold', hex: '#FACC15', unlockHint: 'Reach Platinum (1200 ELO)', isUnlocked: (p) => isDevAccount(p) || p.elo >= 1200 },
+  { id: 'plum', name: 'Orchid', hex: '#C084FC', unlockHint: 'Reach Diamond (1400 ELO)', isUnlocked: (p) => isDevAccount(p) || p.elo >= 1400 },
+  {
+    id: 'anim-frost',
+    name: 'Frost Shimmer',
+    hex: '#BAE6FD',
+    cssClass: 'name-anim-frost',
+    animated: true,
+    unlockHint: 'Free until Jan 15',
+    isUnlocked: (p) => isDevAccount(p) || isHolidayFreeWindow(),
+  },
+  {
+    id: 'anim-lime',
+    name: 'Neon Lime Pulse',
+    hex: '#C6F135',
+    cssClass: 'name-anim-lime',
+    animated: true,
+    unlockHint: '5-Day Streak',
+    isUnlocked: (p) => isDevAccount(p) || (p.dayStreak || 1) >= 5 || p.redeemedCodes.includes('PIT-COLOR-LIME-33'),
+  },
+  {
+    id: 'anim-gold',
+    name: 'Liquid Gold',
+    hex: '#FACC15',
+    cssClass: 'name-anim-gold',
+    animated: true,
+    unlockHint: 'Reach Level 10',
+    isUnlocked: (p) => isDevAccount(p) || p.level >= 10 || p.redeemedCodes.includes('PIT-COLOR-GOLD-55'),
+  },
+  {
+    id: 'anim-aurora',
+    name: 'Aurora Shift',
+    hex: '#34D399',
+    cssClass: 'name-anim-aurora',
+    animated: true,
+    unlockHint: 'Reach Emerald (1600 ELO)',
+    isUnlocked: (p) => isDevAccount(p) || p.elo >= 1600 || p.redeemedCodes.includes('PIT-COLOR-AURORA-77'),
+  },
+  {
+    id: 'anim-flame',
+    name: 'Crimson Flame',
+    hex: '#EF4444',
+    cssClass: 'name-anim-flame',
+    animated: true,
+    unlockHint: 'Reach TOP (1800 ELO)',
+    isUnlocked: (p) => isDevAccount(p) || p.elo >= 1800 || p.redeemedCodes.includes('PIT-COLOR-FLAME-99'),
   },
 ];
 
@@ -145,6 +299,7 @@ export interface RedeemCodeReward {
   description: string;
   grantTitleId?: string;
   grantFrameId?: string;
+  grantNameColorId?: string;
   grantXp?: number;
   grantSupporterPack?: boolean;
 }
@@ -152,10 +307,11 @@ export interface RedeemCodeReward {
 export const REDEEM_CATALOG: RedeemCodeReward[] = [
   {
     code: 'PIT-DEV-9X4K-7Q2M-2026',
-    label: 'DEV Title + DEV Terminal Frame',
-    description: 'Exclusive developer title and precision lime frame.',
+    label: 'DEV Role + [DEV] Title + All Cosmetics Unlocked',
+    description: 'Exclusive developer access, DEV console, and every cosmetic unlocked.',
     grantTitleId: 'dev',
     grantFrameId: 'dev-frame',
+    grantSupporterPack: true,
   },
   {
     code: SUPPORTER_REDEEM_CODE,
@@ -172,22 +328,47 @@ export const REDEEM_CATALOG: RedeemCodeReward[] = [
     grantXp: 150,
   },
   {
+    code: 'PIT-FRAME-WINTER-2026',
+    label: 'Christmas Frost Frame (Permanent)',
+    description: 'Permanently unlocks the Christmas Frost avatar frame.',
+    grantFrameId: 'christmas-2026',
+  },
+  {
+    code: 'PIT-TITLE-APEX-TOP100',
+    label: 'Apex Top 100 Title',
+    description: 'Unlocks the Apex Top 100 title.',
+    grantTitleId: 'apex-top100',
+  },
+  {
+    code: 'PIT-COLOR-FLAME-99',
+    label: 'Crimson Flame Animated Name Color',
+    description: 'Unlocks the animated Crimson Flame name style.',
+    grantNameColorId: 'anim-flame',
+  },
+  {
+    code: 'PIT-COLOR-AURORA-77',
+    label: 'Aurora Shift Animated Name Color',
+    description: 'Unlocks the animated Aurora Shift name style.',
+    grantNameColorId: 'anim-aurora',
+  },
+  {
+    code: 'PIT-COLOR-GOLD-55',
+    label: 'Liquid Gold Animated Name Color',
+    description: 'Unlocks the animated Liquid Gold name style.',
+    grantNameColorId: 'anim-gold',
+  },
+  {
+    code: 'PIT-COLOR-LIME-33',
+    label: 'Neon Lime Pulse Animated Name Color',
+    description: 'Unlocks the animated Neon Lime Pulse name style.',
+    grantNameColorId: 'anim-lime',
+  },
+  {
     code: 'LIME-BOOST-250',
     label: '+250 Bonus XP',
     description: 'Instant experience boost for your account.',
     grantXp: 250,
   },
-];
-
-export const NAME_COLOR_OPTIONS: NameColorOption[] = [
-  { id: 'ink', name: 'Chalk White', hex: '#F4F4F6' },
-  { id: 'lime', name: 'Pit Lime', hex: '#C6F135' },
-  { id: 'vermilion', name: 'Vermilion', hex: '#FB7155' },
-  { id: 'forest', name: 'Emerald', hex: '#34D399' },
-  { id: 'cobalt', name: 'Sky Blue', hex: '#60A5FA' },
-  { id: 'ochre', name: 'Warm Gold', hex: '#FACC15' },
-  { id: 'plum', name: 'Orchid', hex: '#C084FC' },
-  { id: 'crimson', name: 'Rose', hex: '#FB7185' },
 ];
 
 export const BANNER_PATTERN_OPTIONS: BannerPatternOption[] = [
@@ -284,6 +465,8 @@ export interface PlayerProfile {
   totalDraws: number;
   currentStreak: number;
   bestWinStreak: number;
+  dayStreak?: number;
+  lastActiveDay?: string;
   soundEnabled: boolean;
   soundVolume: number; // 0..1
   turnTimerSec: number; // 0 = off, else 20 / 30 / 45
@@ -644,6 +827,7 @@ export function redeemCodeForProfile(
       ...profile.customization,
       titleId: found.grantTitleId || profile.customization.titleId,
       frameId: found.grantFrameId || profile.customization.frameId,
+      nameColorId: found.grantNameColorId || profile.customization.nameColorId,
     },
   };
 

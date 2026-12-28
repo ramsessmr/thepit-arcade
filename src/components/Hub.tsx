@@ -284,7 +284,12 @@ export const Hub: React.FC<HubProps> = ({
             onClick={() => setActiveTab('profile')}
             title="View profile & rank"
           >
-            <span style={{ color: tier.color, fontWeight: 700 }}>{tier.badge}</span>
+            <span
+              className={tier.isTopFlame ? 'rank-top-flame' : undefined}
+              style={{ color: tier.isTopFlame ? undefined : tier.color, fontWeight: 700 }}
+            >
+              {tier.badge}
+            </span>
             <span className="mono" style={{ fontWeight: 700 }}>{profile.elo}</span>
             <span className="mini-xp-bar" aria-hidden="true">
               <span className="mini-xp-fill" style={{ width: `${xpPct}%`, display: 'block' }} />
@@ -337,9 +342,6 @@ export const Hub: React.FC<HubProps> = ({
       ) : activeTab === 'friends' ? (
         <FriendsView
           profile={profile}
-          allAccounts={leaderboardPool}
-          onAddFriend={onAddFriend}
-          onRemoveFriend={onRemoveFriend}
           onStartDuel={onStartDuel}
         />
       ) : activeTab === 'leaderboards' ? (
@@ -473,7 +475,14 @@ export const Hub: React.FC<HubProps> = ({
                   </button>
                   <div>
                     <div style={{ display: 'flex', alignItems: 'center', gap: 6, flexWrap: 'wrap' }}>
-                      <span style={{ fontWeight: 700, fontSize: '0.98rem', color: nameColor.hex }}>
+                      <span
+                        className={nameColor.cssClass}
+                        style={{
+                          fontWeight: 700,
+                          fontSize: '0.98rem',
+                          color: nameColor.cssClass ? undefined : nameColor.hex,
+                        }}
+                      >
                         {profile.customization.displayName.trim() || 'Player'}
                       </span>
                       <span className="mono" style={{ fontSize: '0.76rem', color: 'var(--accent)' }}>
@@ -491,8 +500,11 @@ export const Hub: React.FC<HubProps> = ({
                       {titleObj.id === 'dev' ? '[DEV]' : titleObj.label}
                     </div>
                     <div style={{ marginTop: 6 }}>
-                      <span className="tier-chip" style={{ background: tier.bg, color: tier.color }}>
-                        {tier.name}
+                      <span
+                        className={`tier-chip ${tier.isTopFlame ? 'rank-top-flame' : ''}`}
+                        style={{ background: tier.bg, color: tier.isTopFlame ? undefined : tier.color }}
+                      >
+                        {tier.isTopFlame ? '🔥 TOP' : tier.name}
                       </span>
                       {nextTier && (
                         <span style={{ fontSize: '0.74rem', color: 'var(--ink-3)', marginLeft: 8 }} className="tabular">
