@@ -497,16 +497,24 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     finishCurrentSubHand(updated, mySeat, ev.isBust ? 'bust' : 'stood');
   };
 
-  const handleNextHand = () => {
-    if (!state || state.phase !== 'round_over') return;
-    sound.card();
-    const isPush = state.handWinnerSeat === 'push';
-    const nextRound = isPush ? state.round : state.round + 1;
-    const nextStarter: 0 | 1 = state.starterSeat === 0 ? 1 : 0;
-    void commitState(createDealtRound(nextRound, state.scores, state.doubleUsed, nextStarter));
-  };
+  // Auto-deal next hand after 2.6s when round_over (no manual button click required!)
+  useEffect(() => {
+    if (!state || state.phase !== 'round_over' || finishedRef.current) return;
+    if (state.scores[0] >= TARGET_WINS || state.scores[1] >= TARGET_WINS) return;
+    if (mySeat !== 0) return;
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      sound.card();
+      const isPush = state.handWinnerSeat === 'push';
+      const nextRound = isPush ? state.round : state.round + 1;
+      const nextStarter: 0 | 1 = state.starterSeat === 0 ? 1 : 0;
+      void commitState(createDealtRound(nextRound, state.scores, state.doubleUsed, nextStarter));
+    }, 2600);
+    return () => window.clearTimeout(t);
+  }, [state?.phase, state?.round, state?.handWinnerSeat, state?.scores, mySeat]);
 
-  // 15-second turn countdown + Auto-Stand on expiry
+  // 10-second turn countdown + Auto-Stand on expiry (Seat 0 also enforces fallback if opponent lags)
+  const timeoutGuardRef = useRef<string>('');
   useEffect(() => {
     if (!state || state.phase !== 'playing') {
       setSecondsLeft(TURN_SECONDS);
@@ -516,8 +524,15 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       const elapsed = Math.floor((Date.now() - state.turnStartedAt) / 1000);
       const rem = Math.max(0, TURN_SECONDS - elapsed);
       setSecondsLeft(rem);
-      if (rem === 0 && state.turnSeat === mySeat && !finishedRef.current) {
-        handleStand();
+      const turnKey = `${state.round}-${state.turnSeat}-${state.turnStartedAt}`;
+      if (rem === 0 && !finishedRef.current && timeoutGuardRef.current !== turnKey) {
+        if (state.turnSeat === mySeat) {
+          timeoutGuardRef.current = turnKey;
+          advanceAfterSeatFinishes(state, mySeat, 'stood');
+        } else if (mySeat === 0 && elapsed >= TURN_SECONDS + 2 && (state.turnSeat === 0 || state.turnSeat === 1)) {
+          timeoutGuardRef.current = turnKey;
+          advanceAfterSeatFinishes(state, state.turnSeat, 'stood');
+        }
       }
     };
     updateClock();
@@ -746,9 +761,9 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         </div>
 
         {state.phase === 'round_over' && myScore < TARGET_WINS && oppScore < TARGET_WINS && (
-          <button type="button" className="btn btn-primary btn-sm" onClick={handleNextHand}>
-            {state.handWinnerSeat === 'push' ? 'Replay Hand →' : `Deal Hand #${state.round + 1} →`}
-          </button>
+          <span className="elo-pill mono" style={{ color: 'var(--accent)', fontSize: '0.76rem' }}>
+            {state.handWinnerSeat === 'push' ? 'Replaying hand...' : `Dealing Hand #${state.round + 1}...`}
+          </span>
         )}
       </div>
 

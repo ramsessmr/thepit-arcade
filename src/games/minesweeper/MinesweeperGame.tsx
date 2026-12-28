@@ -251,6 +251,31 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     }
   }, [state?.round]);
 
+  // Auto-start next round after 2.6s when a round finishes (no manual click required!)
+  useEffect(() => {
+    if (!ready || !state || state.roundActive || finishedRef.current) return;
+    if (state.scores[0] >= 2 || state.scores[1] >= 2) return;
+    if (pvp.mySeat !== 0) return;
+    const t = window.setTimeout(() => {
+      if (finishedRef.current) return;
+      const nextR = state.round + 1;
+      sound.click();
+      setLocalFlags(new Set());
+      void commitState({
+        round: nextR,
+        scores: state.scores,
+        turnNumber: 1,
+        minesGenerated: false,
+        firstClicks: [null, null],
+        grids: [createBlankBoard(), createBlankBoard()],
+        pendingHit: [null, null],
+        roundActive: true,
+        banner: `Round ${nextR} (8×8 · 14 Mines) · Move #1 is 100% safe — pick your opening tile!`,
+      });
+    }, 2600);
+    return () => window.clearTimeout(t);
+  }, [ready, state?.roundActive, state?.round, state?.scores, pvp.mySeat]);
+
   // Optional Pit Bot Move #1 (Safe First-Click Generation) + Subsequent Synchronized Moves
   useEffect(() => {
     if (!pvp.isBot || !ready || !state || !state.roundActive || finishedRef.current) return;
@@ -527,23 +552,6 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     void commitState(roundFinishedState);
   };
 
-  const startNextRound = () => {
-    sound.click();
-    const nextR = state.round + 1;
-    setLocalFlags(new Set());
-    void commitState({
-      round: nextR,
-      scores: state.scores,
-      turnNumber: 1,
-      minesGenerated: false,
-      firstClicks: [null, null],
-      grids: [createBlankBoard(), createBlankBoard()],
-      pendingHit: [null, null],
-      roundActive: true,
-      banner: `Round ${nextR} (8×8 · 14 Mines) · Move #1 is 100% safe — pick your opening tile!`,
-    });
-  };
-
   const mySafe = countRevealedSafe(myGrid);
   const oppSafe = countRevealedSafe(oppGrid);
   const myWins = state.scores[mySeat];
@@ -733,10 +741,8 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       </div>
 
       {!state.roundActive && myWins < 2 && oppWins < 2 && (
-        <div style={{ marginTop: 18, textAlign: 'center' }}>
-          <button type="button" className="btn btn-primary" onClick={startNextRound}>
-            Start Round {state.round + 1} →
-          </button>
+        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.84rem', color: 'var(--accent)', fontWeight: 700 }}>
+          Starting Round {state.round + 1} automatically...
         </div>
       )}
     </div>

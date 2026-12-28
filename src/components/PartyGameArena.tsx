@@ -33,6 +33,7 @@ function usePartySync<T extends Record<string, unknown>>(
   const [state, setState] = useState<T | null>(
     lobby.state && Object.keys(lobby.state).length > 0 ? (lobby.state as T) : null
   );
+  const [livePlayers, setLivePlayers] = useState<PartyPlayer[]>(lobby.players);
   const [finishInfo, setFinishInfo] = useState<{
     winnerId: string | null;
     reason: string;
@@ -57,6 +58,9 @@ function usePartySync<T extends Record<string, unknown>>(
       if (row.status === 'lobby') {
         setReopenedLobby(true);
         return;
+      }
+      if (Array.isArray(row.players) && row.players.length > 0) {
+        setLivePlayers(row.players);
       }
       const incomingVer = typeof row.version === 'number' ? row.version : 0;
       if (row.state && typeof row.state === 'object' && Object.keys(row.state).length > 0) {
@@ -122,11 +126,13 @@ function usePartySync<T extends Record<string, unknown>>(
   const commit = useCallback(
     async (
       nextState: T,
-      finish?: { winnerId: string | null; reason: string }
+      finish?: { winnerId: string | null; reason: string },
+      nextPlayers?: PartyPlayer[]
     ) => {
       const nextVer = versionRef.current + 1;
       versionRef.current = nextVer;
       setState(nextState);
+      if (nextPlayers) setLivePlayers(nextPlayers);
 
       const patch: Partial<PartyLobbyRow> = {
         state: nextState,
@@ -134,6 +140,7 @@ function usePartySync<T extends Record<string, unknown>>(
         status: finish ? 'finished' : 'playing',
         winner_id: finish ? finish.winnerId : null,
         finish_reason: finish ? finish.reason : null,
+        ...(nextPlayers ? { players: nextPlayers } : {}),
       };
       if (finish) {
         setFinishInfo(finish);
@@ -151,7 +158,7 @@ function usePartySync<T extends Record<string, unknown>>(
     [lobby.id]
   );
 
-  return { state, finishInfo, reopenedLobby, commit };
+  return { state, livePlayers, finishInfo, reopenedLobby, commit };
 }
 
 /* =========================================================
@@ -867,7 +874,8 @@ const BjPartyView: React.FC<{
     }
   };
 
-  // 10-second turn countdown (auto-Stand on expiry)
+  // 10-second turn countdown (strictly ends turn on 0s + Seat 0 fallback at +2s)
+  const timeoutGuardRef = useRef<string>('');
   useEffect(() => {
     if (state.phase !== 'player_turns' || finished) {
       setSecondsLeft(BJ_PARTY_TURN_SEC);
@@ -877,26 +885,67 @@ const BjPartyView: React.FC<{
       const elapsed = Math.floor((Date.now() - (state.turnStartedAt || Date.now())) / 1000);
       const rem = Math.max(0, BJ_PARTY_TURN_SEC - elapsed);
       setSecondsLeft(rem);
-      if (rem === 0 && isMyTurn) {
-        handleAction('stand');
+      const key = `${state.round}-${state.turnIdx}-${state.turnStartedAt}`;
+      if (rem === 0 && timeoutGuardRef.current !== key) {
+        if (isMyTurn) {
+          timeoutGuardRef.current = key;
+          const nextSeats = state.seats.map((s) => ({
+            ...s,
+            hand: [...s.hand],
+            splitHand: s.splitHand ? [...s.splitHand] : null,
+          }));
+          nextSeats[myIdx].status = 'stood';
+          advanceOrFinish([...state.deck], nextSeats);
+        } else if (myIdx === 0 && elapsed >= BJ_PARTY_TURN_SEC + 2) {
+          timeoutGuardRef.current = key;
+          const activeIdx = state.turnIdx;
+          const nextSeats = state.seats.map((s) => ({
+            ...s,
+            hand: [...s.hand],
+            splitHand: s.splitHand ? [...s.splitHand] : null,
+          }));
+          if (nextSeats[activeIdx]) {
+            nextSeats[activeIdx].status = 'stood';
+          }
+          const nextPlaying = nextSeats.findIndex((s, i) => i > activeIdx && s.status === 'playing');
+          if (nextPlaying >= 0) {
+            onCommit({
+              ...state,
+              seats: nextSeats,
+              turnIdx: nextPlaying,
+              turnStartedAt: Date.now(),
+              banner: `${players[activeIdx]?.displayName || 'Player'} timed out — ${players[nextPlaying].displayName}'s turn!`,
+            });
+          } else {
+            resolveRoundWithDealer([...state.deck], nextSeats);
+          }
+        }
       }
     };
     tick();
     const id = window.setInterval(tick, 400);
     return () => window.clearInterval(id);
-  }, [state.turnStartedAt, state.turnIdx, state.phase, isMyTurn, finished]);
+  }, [state.turnStartedAt, state.turnIdx, state.phase, isMyTurn, myIdx, finished]);
 
-  const handleNextRound = () => {
-    if (!isHost || finished) return;
-    sound.click();
-    const next = createBjRound(
-      players.length,
-      state.round + 1,
-      state.scores,
-      state.seats.map((s) => s.doubleUsedInMatch)
-    );
-    onCommit(next);
-  };
+  // Auto-deal next hand after 2.6s when round_over (no manual button needed!)
+  useEffect(() => {
+    if (state.phase !== 'round_over' || finished) return;
+    if (myIdx !== 0 && !isHost) return;
+    const t = window.setTimeout(() => {
+      sound.card();
+      const next = createBjRound(
+        players.length,
+        state.round + 1,
+        state.scores,
+        state.seats.map((s) => s.doubleUsedInMatch)
+      );
+      onCommit(next);
+    }, 2600);
+    return () => window.clearTimeout(t);
+  }, [state.phase, state.round, finished, myIdx, isHost]);
+
+  const handleNextRoundUnused = false;
+  void handleNextRoundUnused;
 
   const dealerEval = evalBjHand(state.dealerHand);
   const dealerVisibleEval = state.dealerRevealed
@@ -1058,15 +1107,9 @@ const BjPartyView: React.FC<{
         </div>
 
         {state.phase === 'round_over' && !finished && (
-          isHost ? (
-            <button type="button" className="btn btn-primary btn-sm" onClick={handleNextRound}>
-              Deal Hand #{state.round + 1} →
-            </button>
-          ) : (
-            <span style={{ fontSize: '0.8rem', color: 'var(--ink-3)' }}>
-              Waiting for Host...
-            </span>
-          )
+          <span className="elo-pill mono" style={{ color: 'var(--accent)', fontSize: '0.76rem' }}>
+            Dealing Hand #{state.round + 1}...
+          </span>
         )}
       </div>
 
@@ -1280,15 +1323,14 @@ export const PartyGameArena: React.FC<PartyGameArenaProps> = ({
   onExitToHub,
 }) => {
   const isHost = initialLobby.host_id === profile.accountId;
-  const players = initialLobby.players;
-  const myIdx = Math.max(0, players.findIndex((p) => p.id === profile.accountId));
   const isUno = initialLobby.game_id === 'uno';
   const gameTitle = isUno ? 'UNO Party (2–4P)' : 'Blackjack Party (2–4P)';
 
   const createInitialState = useCallback((): Record<string, unknown> => {
+    const initPlayers = initialLobby.players;
     if (isUno) {
       const deck = makeUnoDeck();
-      const hands = players.map(() => deck.splice(0, 7));
+      const hands = initPlayers.map(() => deck.splice(0, 7));
       let sIdx = deck.findIndex(
         (c) => c.color !== 'wild' && !['skip', 'reverse', 'draw2'].includes(c.value)
       );
@@ -1301,25 +1343,186 @@ export const PartyGameArena: React.FC<PartyGameArenaProps> = ({
         activeColor: starter.color === 'wild' ? 'red' : starter.color,
         turnIdx: 0,
         direction: 1,
-        unoSafe: players.map(() => false),
+        unoSafe: initPlayers.map(() => false),
         hasDrawnThisTurn: false,
-        statusMsg: `${players.length}-Player UNO Party started!`,
+        statusMsg: `${initPlayers.length}-Player UNO Party started!`,
       };
       return init;
     }
     return createBjRound(
-      players.length,
+      initPlayers.length,
       1,
-      players.map(() => 0),
-      players.map(() => false)
+      initPlayers.map(() => 0),
+      initPlayers.map(() => false)
     );
-  }, [isUno, players]);
+  }, [isUno, initialLobby.players]);
 
-  const { state, finishInfo, reopenedLobby, commit } = usePartySync<Record<string, unknown>>(
+  const { state, livePlayers: players, finishInfo, reopenedLobby, commit } = usePartySync<Record<string, unknown>>(
     initialLobby,
     isHost,
     createInitialState
   );
+
+  const myIdx = Math.max(0, players.findIndex((p) => p.id === profile.accountId));
+
+  // Live Party Presence & 15-Second Disconnect Detector (Alt+F4 / Tab Close)
+  const PARTY_DISC_SEC = 15;
+  const [disconnectedMap, setDisconnectedMap] = useState<Record<string, number>>({});
+  const [nowTick, setNowTick] = useState(() => Date.now());
+  const seenIdsRef = useRef<Set<string>>(new Set([profile.accountId]));
+  const removedIdsRef = useRef<Set<string>>(new Set());
+
+  useEffect(() => {
+    if (!supabase || finishInfo) return;
+    const ch = supabase.channel(`presence:party:${initialLobby.id}`, {
+      config: { presence: { key: profile.accountId }, broadcast: { self: false } },
+    });
+
+    const syncPresence = () => {
+      const onlineKeys = new Set(Object.keys(ch.presenceState()));
+      onlineKeys.forEach((k) => seenIdsRef.current.add(k));
+      setDisconnectedMap((prev) => {
+        const next = { ...prev };
+        for (const p of players) {
+          if (p.id === profile.accountId) continue;
+          if (onlineKeys.has(p.id)) {
+            delete next[p.id];
+          } else if (seenIdsRef.current.has(p.id) && !next[p.id]) {
+            next[p.id] = Date.now();
+          }
+        }
+        return next;
+      });
+    };
+
+    ch.on('presence', { event: 'sync' }, syncPresence)
+      .on('presence', { event: 'join' }, ({ key }) => {
+        seenIdsRef.current.add(key);
+        setDisconnectedMap((prev) => {
+          if (!prev[key]) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+      })
+      .on('presence', { event: 'leave' }, ({ key }) => {
+        if (key === profile.accountId) return;
+        seenIdsRef.current.add(key);
+        setDisconnectedMap((prev) => (prev[key] ? prev : { ...prev, [key]: Date.now() }));
+      })
+      .on('broadcast', { event: 'tab_closing' }, ({ payload }) => {
+        const uid = payload?.userId as string | undefined;
+        if (uid && uid !== profile.accountId) {
+          seenIdsRef.current.add(uid);
+          setDisconnectedMap((prev) => (prev[uid] ? prev : { ...prev, [uid]: Date.now() }));
+        }
+      })
+      .subscribe(async (status) => {
+        if (status === 'SUBSCRIBED') {
+          await ch.track({ userId: profile.accountId, onlineAt: Date.now() });
+        }
+      });
+
+    const handleUnload = () => {
+      void ch.send({ type: 'broadcast', event: 'tab_closing', payload: { userId: profile.accountId } });
+      void ch.untrack();
+    };
+    window.addEventListener('pagehide', handleUnload);
+    window.addEventListener('beforeunload', handleUnload);
+
+    return () => {
+      window.removeEventListener('pagehide', handleUnload);
+      window.removeEventListener('beforeunload', handleUnload);
+      if (supabase) void supabase.removeChannel(ch);
+    };
+  }, [initialLobby.id, profile.accountId, players.length, Boolean(finishInfo)]);
+
+  // Tick every 500ms while someone is disconnected; at 15s either end match (2P) or remove player (3-4P)
+  useEffect(() => {
+    const discIds = Object.keys(disconnectedMap);
+    if (discIds.length === 0 || finishInfo || !state) return;
+
+    const id = window.setInterval(() => {
+      const now = Date.now();
+      setNowTick(now);
+
+      // Lowest-index online player acts as authoritative coordinator
+      const onlinePlayers = players.filter((p) => !disconnectedMap[p.id]);
+      const coordinator = onlinePlayers[0];
+      if (!coordinator || coordinator.id !== profile.accountId) return;
+
+      for (const uid of discIds) {
+        const started = disconnectedMap[uid];
+        if (!started || removedIdsRef.current.has(uid)) continue;
+        const elapsed = Math.floor((now - started) / 1000);
+        if (elapsed < PARTY_DISC_SEC) continue;
+
+        const dropIdx = players.findIndex((p) => p.id === uid);
+        if (dropIdx < 0) continue;
+        removedIdsRef.current.add(uid);
+        const droppedPlayer = players[dropIdx];
+        const remainingPlayers = players.filter((p) => p.id !== uid);
+
+        // If <= 1 player left -> remaining player wins automatically!
+        if (remainingPlayers.length <= 1) {
+          const winner = remainingPlayers[0] || players[myIdx];
+          void commit(
+            state,
+            {
+              winnerId: winner?.id ?? null,
+              reason: `${droppedPlayer.displayName} disconnected (15s) — ${winner?.displayName || 'Remaining player'} wins!`,
+            },
+            remainingPlayers.length > 0 ? remainingPlayers : players
+          );
+          return;
+        }
+
+        // 3 or 4 players -> remove disconnected player cleanly so remaining 2-3 players keep playing!
+        if (isUno) {
+          const u = state as UnoPartyState;
+          const nextHands = u.hands.filter((_, i) => i !== dropIdx);
+          const nextUnoSafe = u.unoSafe.filter((_, i) => i !== dropIdx);
+          let nextTurn = u.turnIdx;
+          if (dropIdx < nextTurn) nextTurn -= 1;
+          if (nextTurn >= remainingPlayers.length) nextTurn = 0;
+          void commit(
+            {
+              ...u,
+              hands: nextHands,
+              unoSafe: nextUnoSafe,
+              turnIdx: nextTurn,
+              hasDrawnThisTurn: false,
+              statusMsg: `${droppedPlayer.displayName} disconnected and was removed — match continues!`,
+            },
+            undefined,
+            remainingPlayers
+          );
+        } else {
+          const b = state as BjPartyState;
+          const nextSeats = b.seats.filter((_, i) => i !== dropIdx);
+          const nextScores = b.scores.filter((_, i) => i !== dropIdx);
+          let nextTurn = b.turnIdx;
+          if (dropIdx < nextTurn) nextTurn -= 1;
+          if (nextTurn >= remainingPlayers.length) nextTurn = 0;
+          const nextPlaying = nextSeats.findIndex((s) => s.status === 'playing');
+          void commit(
+            {
+              ...b,
+              seats: nextSeats,
+              scores: nextScores,
+              turnIdx: nextPlaying >= 0 ? nextPlaying : 0,
+              turnStartedAt: Date.now(),
+              banner: `${droppedPlayer.displayName} disconnected and was removed — match continues!`,
+            },
+            undefined,
+            remainingPlayers
+          );
+        }
+      }
+    }, 500);
+
+    return () => window.clearInterval(id);
+  }, [disconnectedMap, finishInfo, state, players, profile.accountId, isUno, myIdx, commit]);
 
   useEffect(() => {
     if (reopenedLobby) {
@@ -1381,6 +1584,40 @@ export const PartyGameArena: React.FC<PartyGameArenaProps> = ({
       </header>
 
       <main className="game-stage">
+        {/* Live Party Disconnect Warning Banner (15s countdown -> Remove or Auto-Win) */}
+        {!finishInfo && Object.keys(disconnectedMap).length > 0 && (
+          <div style={{ maxWidth: 820, margin: '0 auto 14px', display: 'flex', flexDirection: 'column', gap: 8 }}>
+            {Object.entries(disconnectedMap).map(([uid, startedAt]) => {
+              const dp = players.find((p) => p.id === uid);
+              if (!dp) return null;
+              const rem = Math.max(0, PARTY_DISC_SEC - Math.floor((nowTick - startedAt) / 1000));
+              return (
+                <div
+                  key={uid}
+                  style={{
+                    padding: '10px 16px',
+                    borderRadius: 12,
+                    background: 'rgba(245, 158, 11, 0.14)',
+                    border: '1.5px solid rgba(245, 158, 11, 0.6)',
+                    display: 'flex',
+                    alignItems: 'center',
+                    justifyContent: 'space-between',
+                    gap: 12,
+                    fontSize: '0.84rem',
+                    fontWeight: 700,
+                    color: '#FDE68A',
+                  }}
+                >
+                  <span>⚠ {dp.displayName} disconnected — waiting for reconnect...</span>
+                  <span className="mono" style={{ color: '#FACC15' }}>
+                    {players.length <= 2 ? `Auto-Win in ${rem}s` : `Removing in ${rem}s`}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
         {!state ? (
           <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
             Syncing {players.length}-player {gameTitle} table...
