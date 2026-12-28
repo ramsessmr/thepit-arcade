@@ -1,8 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, Search } from 'lucide-react';
 import { getFrameById, type PlayerProfile } from '../core/ranking';
-import { getGlobalTop100, getPerGameTop100 } from '../core/leaderboard';
-import { GAMES } from '../games/registry';
+import { getGlobalTop100 } from '../core/leaderboard';
 
 interface LeaderboardViewProps {
   profile: PlayerProfile;
@@ -10,24 +9,11 @@ interface LeaderboardViewProps {
 }
 
 export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAccounts }) => {
-  const [boardTab, setBoardTab] = useState<'global' | string>('global');
   const [query, setQuery] = useState('');
   const userRowRef = useRef<HTMLTableRowElement | null>(null);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const handleSelectBoardTab = (tab: 'global' | string) => {
-    setBoardTab(tab);
-    if (tableScrollRef.current) {
-      tableScrollRef.current.scrollTop = 0;
-    }
-  };
-
-  const entries = useMemo(() => {
-    if (boardTab === 'global') {
-      return getGlobalTop100(profile, allAccounts);
-    }
-    return getPerGameTop100(boardTab, profile, allAccounts);
-  }, [boardTab, profile, allAccounts]);
+  const entries = useMemo(() => getGlobalTop100(profile, allAccounts), [profile, allAccounts]);
 
   const userEntry = useMemo(() => entries.find((e) => e.isUser), [entries]);
 
@@ -41,8 +27,6 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
         e.tier.name.toLowerCase().includes(q)
     );
   }, [entries, query]);
-
-  const activeGame = GAMES.find((g) => g.id === boardTab);
 
   const scrollToUser = () => {
     setQuery('');
@@ -74,14 +58,10 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
               letterSpacing: '-0.03em',
             }}
           >
-            {boardTab === 'global'
-              ? 'Global Top 100'
-              : `${activeGame?.title ?? 'Game'} · Top 100`}
+            Global Top 100
           </h2>
           <p style={{ margin: 0, color: 'var(--ink-2)', fontSize: '0.9rem' }}>
-            {boardTab === 'global'
-              ? 'Live standings across all 7 games ranked by Global ELO.'
-              : `Dedicated ladder for ${activeGame?.title} based on game rating and wins.`}
+            Live standings across ThePit ranked strictly by Global ELO.
           </p>
         </div>
 
@@ -97,7 +77,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
               </span>
             </div>
             <div className="rank-metric">
-              <span className="rank-metric-label">{boardTab === 'global' ? 'Global ELO' : 'Game Rating'}</span>
+              <span className="rank-metric-label">Global ELO</span>
               <span className="rank-metric-value" style={{ fontSize: '1.25rem' }}>
                 {userEntry.elo}
               </span>
@@ -109,37 +89,17 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
         )}
       </div>
 
-      {/* Board Selector: Global + Each of the 7 Games */}
+      {/* Clean Search Bar */}
       <div
         style={{
           display: 'flex',
           alignItems: 'center',
-          justifyContent: 'space-between',
+          justifyContent: 'flex-end',
           gap: 14,
           flexWrap: 'wrap',
         }}
       >
-        <div className="filter-pills">
-          <button
-            type="button"
-            className={`filter-pill ${boardTab === 'global' ? 'active' : ''}`}
-            onClick={() => handleSelectBoardTab('global')}
-          >
-            Global Top 100
-          </button>
-          {GAMES.map((g) => (
-            <button
-              key={g.id}
-              type="button"
-              className={`filter-pill ${boardTab === g.id ? 'active' : ''}`}
-              onClick={() => handleSelectBoardTab(g.id)}
-            >
-              {g.title}
-            </button>
-          ))}
-        </div>
-
-        <div style={{ position: 'relative', width: 220 }}>
+        <div style={{ position: 'relative', width: 260 }}>
           <Search
             size={14}
             style={{
@@ -174,7 +134,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
                 <th style={{ width: 64 }}>Rank</th>
                 <th>Player</th>
                 <th>Tier</th>
-                <th style={{ textAlign: 'right' }}>{boardTab === 'global' ? 'ELO' : 'Rating'}</th>
+                <th style={{ textAlign: 'right' }}>ELO</th>
                 <th style={{ textAlign: 'right' }}>W–L</th>
                 <th style={{ textAlign: 'right' }}>Win %</th>
                 <th style={{ textAlign: 'right' }}>Best Streak</th>

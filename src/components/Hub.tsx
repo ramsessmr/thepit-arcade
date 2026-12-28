@@ -1,16 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Award,
+  Calendar,
   Check,
   ChevronLeft,
   ChevronRight,
   Copy,
-  Dices,
   Heart,
   LayoutGrid,
   Play,
   Settings,
   ShieldAlert,
+  Sparkles,
   Trophy,
   User,
   Users,
@@ -46,6 +47,12 @@ import {
   type MatchmakingOpponent,
   pollMatchmakingQueue,
 } from '../core/supabase';
+import {
+  type DailyProgressState,
+  getDailyGamesForDate,
+  getTodayDateKey,
+} from '../core/daily';
+import { DailyCalendarModal } from './DailyCalendarModal';
 import { sound } from '../core/sound';
 
 type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile' | 'dev';
@@ -54,9 +61,9 @@ interface HubProps {
   profile: PlayerProfile;
   allAccounts: PlayerProfile[];
   cloudAccounts: PlayerProfile[];
+  dailyProgress: DailyProgressState;
   onLaunchGame: (game: GameModule) => void;
-  onMatchReady: (game: GameModule, opponent: MatchmakingOpponent, roomId: string) => void;
-  onPlayRandomPreview: () => void;
+  onMatchReady: (game: GameModule, opponent: MatchmakingOpponent, roomId: string, isDaily?: boolean) => void;
   onStartDuel: (duel: ActiveDuelConfig) => void;
   onOpenDuelLobby: (inviteId: string) => void;
   onAddFriend: (friend: FriendEntry) => void;
@@ -79,9 +86,9 @@ export const Hub: React.FC<HubProps> = ({
   profile,
   allAccounts,
   cloudAccounts,
+  dailyProgress,
   onLaunchGame,
   onMatchReady,
-  onPlayRandomPreview,
   onStartDuel,
   onOpenDuelLobby,
   onAddFriend,
@@ -99,6 +106,8 @@ export const Hub: React.FC<HubProps> = ({
   const [reelNoTransition, setReelNoTransition] = useState(false);
   const [spinning, setSpinning] = useState(false);
   const [mmPhase, setMmPhase] = useState<'idle' | 'searching' | 'found'>('idle');
+  const [mmIsDaily, setMmIsDaily] = useState(false);
+  const [calendarOpen, setCalendarOpen] = useState(false);
   const [mmElapsed, setMmElapsed] = useState(0);
   const [mmOpponent, setMmOpponent] = useState<MatchmakingOpponent | null>(null);
   const [mmResolvedGame, setMmResolvedGame] = useState<GameModule | null>(null);
@@ -184,16 +193,35 @@ export const Hub: React.FC<HubProps> = ({
     setSpinning(false);
   };
 
-  const handleStartInlineMatchmaking = async () => {
+  const todayKey = getTodayDateKey();
+  const [dailyGame1, dailyGame2] = useMemo(() => getDailyGamesForDate(todayKey), [todayKey]);
+  const todayDoneIds = dailyProgress.byDate[todayKey] || [];
+  const daily1Done = todayDoneIds.includes(dailyGame1.id);
+  const daily2Done = todayDoneIds.includes(dailyGame2.id);
+  const dailyDoneCount = (daily1Done ? 1 : 0) + (daily2Done ? 1 : 0);
+  const dailyAllDone = dailyDoneCount >= 2;
+
+  const handleStartInlineMatchmaking = async (isDaily = false) => {
     if (mmPhase !== 'idle' || spinning) return;
+    if (isDaily && dailyAllDone) {
+      setCalendarOpen(true);
+      return;
+    }
     sound.click();
     mmSettledRef.current = false;
     clearAllMmTimers();
+    setMmIsDaily(isDaily);
     setMmPhase('searching');
     setMmElapsed(0);
     setMmOpponent(null);
     setMmResolvedGame(null);
     setReelNoTransition(false);
+
+    // For Daily Play: step 1 queues with other step-1 players; step 2 queues ONLY with players who also have game 2 left!
+    const dailyTargetGame = isDaily ? (!daily1Done ? dailyGame1 : dailyGame2) : null;
+    const queueKey = isDaily
+      ? `daily-${todayKey}-${!daily1Done ? 's1' : 's2'}`
+      : 'any';
 
     // Continuously roll the game reel bar underneath while searching
     mmTimersRef.current.roll = window.setInterval(() => {
@@ -211,8 +239,9 @@ export const Hub: React.FC<HubProps> = ({
       if (mmSettledRef.current) return;
       mmSettledRef.current = true;
       clearAllMmTimers();
-      const target =
-        GAMES.find((g) => g.id === matchedGameId) || pickRandomGame();
+      const target = isDaily
+        ? dailyTargetGame || dailyGame1
+        : GAMES.find((g) => g.id === matchedGameId) || pickRandomGame();
       setMmOpponent(opp);
       setMmResolvedGame(target);
       setMmPhase('found');
@@ -221,8 +250,9 @@ export const Hub: React.FC<HubProps> = ({
       const finalRoomId = roomId || `pit-${Date.now()}`;
       mmTimersRef.current.launch = window.setTimeout(() => {
         setMmPhase('idle');
+        setMmIsDaily(false);
         setSpinning(false);
-        onMatchReady(target, opp, finalRoomId);
+        onMatchReady(target, opp, finalRoomId, isDaily);
       }, 1350);
     };
 
@@ -231,8 +261,7 @@ export const Hub: React.FC<HubProps> = ({
       setMmElapsed((prev) => prev + 1);
     }, 1000);
 
-    // Join global ELO-first matchmaking queue ('any')
-    const joinRes = await joinMatchmakingQueue('any');
+    const joinRes = await joinMatchmakingQueue(queueKey);
     if (mmSettledRef.current) return;
 
     if (joinRes.ok && joinRes.matched && joinRes.opponent) {
@@ -329,6 +358,30 @@ export const Hub: React.FC<HubProps> = ({
           />
           <h1 className="brand-title">ThePit</h1>
           <span className="brand-sub">1v1 / ELO</span>
+          <button
+            type="button"
+            onClick={() => {
+              sound.click();
+              setCalendarOpen(true);
+            }}
+            title="Daily Play Calendar"
+            style={{
+              marginLeft: 6,
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 6,
+              padding: '5px 10px',
+              borderRadius: 999,
+              background: dailyAllDone ? 'rgba(234, 179, 8, 0.22)' : 'var(--surface-subtle)',
+              border: dailyAllDone ? '1px solid rgba(250, 204, 21, 0.65)' : '1px solid var(--border-strong)',
+              color: dailyAllDone ? '#FDE047' : 'var(--ink-2)',
+              fontSize: '0.74rem',
+              fontWeight: 700,
+            }}
+          >
+            <Calendar size={13} style={{ color: '#FACC15' }} />
+            <span className="mono">{dailyAllDone ? '★ 2/2' : `${dailyDoneCount}/2`}</span>
+          </button>
         </div>
 
         <nav className="nav-tabs" aria-label="Primary navigation">
@@ -501,10 +554,13 @@ export const Hub: React.FC<HubProps> = ({
                   <>
                     <h2 className="hero-headline" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                       <span className="search-pulse-dot" />
-                      Searching player...
+                      {mmIsDaily ? 'Searching Daily player...' : 'Searching player...'}
                     </h2>
                     <p className="hero-sub mono">
-                      {String(Math.floor(mmElapsed / 60)).padStart(2, '0')}:{String(mmElapsed % 60).padStart(2, '0')} · Live 1v1 PvP Queue · Matching by ELO ({profile.elo})
+                      {String(Math.floor(mmElapsed / 60)).padStart(2, '0')}:{String(mmElapsed % 60).padStart(2, '0')} ·{' '}
+                      {mmIsDaily
+                        ? `Daily Play (${dailyDoneCount}/2 · ${dailyGame1.title} & ${dailyGame2.title}) · XP Only`
+                        : `Live 1v1 PvP Queue · Matching by ELO (${profile.elo})`}
                     </p>
                   </>
                 ) : mmPhase === 'found' && mmOpponent && mmResolvedGame ? (
@@ -579,7 +635,7 @@ export const Hub: React.FC<HubProps> = ({
                     type="button"
                     className="btn btn-play-primary"
                     disabled={mmPhase !== 'idle' || spinning}
-                    onClick={() => void handleStartInlineMatchmaking()}
+                    onClick={() => void handleStartInlineMatchmaking(false)}
                   >
                     <Play size={16} fill="currentColor" />{' '}
                     {mmPhase === 'found' ? 'Launching 1v1...' : 'Find 1v1 Match'}
@@ -588,10 +644,17 @@ export const Hub: React.FC<HubProps> = ({
                 {mmPhase === 'idle' && (
                   <button
                     type="button"
-                    className="btn btn-ghost"
-                    onClick={onPlayRandomPreview}
+                    className="btn btn-secondary"
+                    style={{
+                      borderColor: dailyAllDone ? 'rgba(250, 204, 21, 0.55)' : 'rgba(234, 179, 8, 0.35)',
+                      color: '#FDE047',
+                    }}
+                    onClick={() => void handleStartInlineMatchmaking(true)}
                   >
-                    <Dices size={15} /> Spin &amp; reroll
+                    <Sparkles size={15} />{' '}
+                    {dailyAllDone
+                      ? 'Daily Complete ✓'
+                      : `Daily Play (${dailyDoneCount}/2)`}
                   </button>
                 )}
                 <span className="kbd-hint" style={{ marginLeft: 'auto' }}>
@@ -910,6 +973,13 @@ export const Hub: React.FC<HubProps> = ({
             </section>
           )}
         </>
+      )}
+      {calendarOpen && (
+        <DailyCalendarModal
+          daily={dailyProgress}
+          onStartDaily={() => void handleStartInlineMatchmaking(true)}
+          onClose={() => setCalendarOpen(false)}
+        />
       )}
     </div>
   );

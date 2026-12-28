@@ -879,6 +879,7 @@ export function applyMatchResult(
     duelMode?: DuelMode;
     durationSec?: number;
     isFriendDuel?: boolean;
+    isDailyMatch?: boolean;
     eloPenaltyMultiplier?: number;
   }
 ): { profile: PlayerProfile; reward: MatchRewardSummary } {
@@ -887,11 +888,12 @@ export function applyMatchResult(
     gameTitle,
     outcome,
     reason,
-    opponentName = 'Pit AI',
+    opponentName = 'Opponent',
     opponentElo,
     duelMode,
     durationSec = 30,
     isFriendDuel = false,
+    isDailyMatch = false,
     eloPenaltyMultiplier = 1,
   } = opts;
 
@@ -954,6 +956,11 @@ export function applyMatchResult(
 
     existingGameStats.draws += 1;
     existingGameStats.currentStreak = 0;
+  }
+
+  if (isDailyMatch) {
+    eloDelta = 0;
+    xpGain = outcome === 'win' ? 75 : outcome === 'draw' ? 45 : 35;
   }
 
   existingGameStats.played += 1;

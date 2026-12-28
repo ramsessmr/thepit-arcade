@@ -60,6 +60,8 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
 }) => {
   const [invite, setInvite] = useState<CloudDuelInvite | null>(null);
   const [busy, setBusy] = useState(false);
+  const [revealPhase, setRevealPhase] = useState<'none' | 'flipping' | 'spinning' | 'landed'>('none');
+  const [wheelIdx, setWheelIdx] = useState(0);
   const launchedRef = useRef(false);
 
   const isSender = invite?.senderId === profile.accountId;
@@ -91,7 +93,6 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
 
       if (latest.status === 'started' && !launchedRef.current) {
         launchedRef.current = true;
-        sound.rollSelect();
         const ids =
           latest.finalGames && latest.finalGames.length > 0
             ? latest.finalGames
@@ -113,7 +114,7 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
           favoriteGame: safeQueue[0].title,
         };
 
-        launchTimer = window.setTimeout(() => {
+        const launchNow = () => {
           if (!active) return;
           onStartDuel({
             roomId: `duel-${latest.id}`,
@@ -125,7 +126,45 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
             friendScore: 0,
             blindRevealed: latest.mode === 'blind',
           });
-        }, 1050);
+        };
+
+        if (latest.mode === 'draft') {
+          // 3D Coin-Flip reveal animation
+          sound.dice();
+          setRevealPhase('flipping');
+          launchTimer = window.setTimeout(() => {
+            if (!active) return;
+            sound.rollSelect();
+            setRevealPhase('landed');
+            launchTimer = window.setTimeout(launchNow, 1150);
+          }, 1650);
+        } else if (latest.mode === 'blind') {
+          // Blind Pick spinning wheel reveal animation
+          setRevealPhase('spinning');
+          let step = 0;
+          const totalSteps = 16;
+          const targetIdx = Math.max(0, GAMES.findIndex((g) => g.id === safeQueue[0].id));
+          const spinTick = () => {
+            if (!active) return;
+            if (step < totalSteps) {
+              setWheelIdx((targetIdx + totalSteps - step) % GAMES.length);
+              sound.rollTick(step);
+              step++;
+              const delay = 65 + Math.round(step * step * 0.9);
+              launchTimer = window.setTimeout(spinTick, delay);
+            } else {
+              setWheelIdx(targetIdx);
+              sound.rollSelect();
+              setRevealPhase('landed');
+              launchTimer = window.setTimeout(launchNow, 1150);
+            }
+          };
+          spinTick();
+        } else {
+          sound.rollSelect();
+          setRevealPhase('landed');
+          launchTimer = window.setTimeout(launchNow, 1000);
+        }
       }
     };
 
@@ -239,21 +278,97 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
           </div>
         ) : invite.status === 'started' ? (
           <div style={{ textAlign: 'center', padding: '22px 8px' }}>
-            <CheckCircle2 size={36} style={{ color: 'var(--success)', marginBottom: 10 }} />
-            <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--success)', marginBottom: 6 }}>
-              BOTH READY — STARTING DUEL!
-            </div>
-            <div style={{ fontSize: '0.9rem', color: 'var(--ink-2)' }}>
-              Arena:{' '}
-              <strong style={{ color: 'var(--accent)' }}>
-                {(invite.finalGames.length > 0 ? invite.finalGames : resolveFinalGameIds(invite))
-                  .map((id) => {
-                    const g = gameById(id);
-                    return g ? `${g.icon} ${g.title}` : id;
-                  })
-                  .join(' → ')}
-              </strong>
-            </div>
+            {invite.mode === 'draft' ? (
+              <>
+                {(() => {
+                  const winId =
+                    (invite.finalGames && invite.finalGames[0]) || resolveFinalGameIds(invite)[0];
+                  const winGame = gameById(winId) || GAMES[0];
+                  const senderG = gameById(invite.senderGameId);
+                  const receiverG = gameById(invite.receiverGameId);
+                  return (
+                    <>
+                      <div className={`duel-coin-3d ${revealPhase === 'landed' ? 'landed' : ''}`}>
+                        {revealPhase === 'landed' ? winGame.icon : '🪙'}
+                      </div>
+                      <div style={{ fontSize: '0.82rem', color: 'var(--ink-3)', marginBottom: 6 }}>
+                        {senderG?.title || 'Pick 1'} vs {receiverG?.title || 'Pick 2'}
+                      </div>
+                      <div
+                        style={{
+                          fontSize: '1.25rem',
+                          fontWeight: 800,
+                          color: revealPhase === 'landed' ? 'var(--accent)' : 'var(--ink)',
+                        }}
+                      >
+                        {revealPhase === 'landed'
+                          ? `COIN LANDED ON: ${winGame.icon} ${winGame.title}!`
+                          : 'FLIPPING COIN...'}
+                      </div>
+                    </>
+                  );
+                })()}
+              </>
+            ) : invite.mode === 'blind' ? (
+              <>
+                <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 700, marginBottom: 10 }}>
+                  {revealPhase === 'landed' ? 'BLIND WHEEL LOCKED IN' : 'SPINNING BLIND WHEEL...'}
+                </div>
+                <div
+                  style={{
+                    display: 'grid',
+                    gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                    gap: 8,
+                    marginBottom: 14,
+                  }}
+                >
+                  {GAMES.map((g, idx) => {
+                    const activeSlot = idx === wheelIdx;
+                    return (
+                      <div
+                        key={g.id}
+                        style={{
+                          padding: '10px 6px',
+                          borderRadius: 10,
+                          background: activeSlot ? 'var(--accent-muted)' : 'var(--surface-subtle)',
+                          border: activeSlot ? '2px solid var(--accent)' : '1px solid var(--border)',
+                          transform: activeSlot ? 'scale(1.04)' : 'scale(1)',
+                          transition: 'all 0.08s ease',
+                        }}
+                      >
+                        <div style={{ fontSize: '1.35rem' }}>{g.icon}</div>
+                        <div style={{ fontSize: '0.7rem', fontWeight: 700, marginTop: 2, color: activeSlot ? 'var(--accent)' : 'var(--ink-2)' }}>
+                          {g.title}
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+                {revealPhase === 'landed' && (
+                  <div style={{ fontSize: '1.15rem', fontWeight: 800, color: 'var(--success)' }}>
+                    Starting {GAMES[wheelIdx].icon} {GAMES[wheelIdx].title}!
+                  </div>
+                )}
+              </>
+            ) : (
+              <>
+                <CheckCircle2 size={36} style={{ color: 'var(--success)', marginBottom: 10 }} />
+                <div style={{ fontSize: '1.25rem', fontWeight: 800, color: 'var(--success)', marginBottom: 6 }}>
+                  BOTH READY — STARTING DUEL!
+                </div>
+                <div style={{ fontSize: '0.9rem', color: 'var(--ink-2)' }}>
+                  Arena:{' '}
+                  <strong style={{ color: 'var(--accent)' }}>
+                    {(invite.finalGames.length > 0 ? invite.finalGames : resolveFinalGameIds(invite))
+                      .map((id) => {
+                        const g = gameById(id);
+                        return g ? `${g.icon} ${g.title}` : id;
+                      })
+                      .join(' → ')}
+                  </strong>
+                </div>
+              </>
+            )}
           </div>
         ) : (
           <>

@@ -29,6 +29,11 @@ import {
 } from './core/supabase';
 import { sound } from './core/sound';
 import { buildPvpContext, type PvpContext, reportPvpForfeit } from './core/pvp';
+import {
+  type DailyProgressState,
+  loadDailyProgress,
+  markDailyGameDone,
+} from './core/daily';
 import { GAMES, pickRandomGame } from './games/registry';
 import { AuthGate } from './components/AuthGate';
 import { Hub } from './components/Hub';
@@ -118,6 +123,8 @@ export const App: React.FC = () => {
 
   const [activeGame, setActiveGame] = useState<GameModule | null>(null);
   const [activePvp, setActivePvp] = useState<PvpContext | null>(null);
+  const [activeMatchIsDaily, setActiveMatchIsDaily] = useState(false);
+  const [dailyProgress, setDailyProgress] = useState<DailyProgressState>({ completedDates: [], byDate: {} });
   const [activeDuel, setActiveDuel] = useState<ActiveDuelConfig | null>(null);
   const [activeDuelInviteId, setActiveDuelInviteId] = useState<string | null>(null);
   const [incomingDuels, setIncomingDuels] = useState<CloudDuelInvite[]>([]);
@@ -178,13 +185,14 @@ export const App: React.FC = () => {
     };
   }, []);
 
-  // Sync audio settings when profile is loaded
+  // Sync audio settings & daily progress when profile is loaded
   useEffect(() => {
     if (!profile) return;
     sound.setEnabled(profile.soundEnabled);
     sound.setVolume(profile.soundVolume);
     sound.setPack(profile.cosmetics.soundPack);
-  }, [profile?.soundEnabled, profile?.soundVolume, profile?.cosmetics.soundPack]);
+    setDailyProgress(loadDailyProgress(profile.accountId));
+  }, [profile?.accountId, profile?.soundEnabled, profile?.soundVolume, profile?.cosmetics.soundPack]);
 
   // Auto-sync profile updates to Supabase Cloud
   useEffect(() => {
@@ -420,7 +428,8 @@ export const App: React.FC = () => {
     game: GameModule,
     duel: ActiveDuelConfig | null = null,
     opponent: MatchmakingOpponent | null = null,
-    roomId?: string
+    roomId?: string,
+    isDaily = false
   ) => {
     const opp = duel
       ? {
@@ -456,6 +465,7 @@ export const App: React.FC = () => {
       setActiveDuel(duel);
       setMatchedOpponent(opponent);
       setActivePvp(pvpCtx);
+      setActiveMatchIsDaily(isDaily);
       setActiveGame(game);
       setLastGameId(game.id);
       setSessionKey((k) => k + 1);
@@ -509,12 +519,12 @@ export const App: React.FC = () => {
       gameId: activeGame.id,
       gameTitle: activeGame.title,
       outcome: result.outcome,
-      reason: result.reason,
+      reason: activeMatchIsDaily ? `[Daily Play · XP Only] ${result.reason}` : result.reason,
       opponentName: activeDuel
         ? activeDuel.friend.displayName
         : matchedOpponent
         ? matchedOpponent.displayName
-        : 'Pit AI',
+        : 'Opponent',
       opponentElo: activeDuel
         ? activeDuel.friend.elo
         : matchedOpponent
@@ -523,8 +533,14 @@ export const App: React.FC = () => {
       duelMode: activeDuel?.mode,
       durationSec,
       isFriendDuel: Boolean(activeDuel),
+      isDailyMatch: activeMatchIsDaily,
       eloPenaltyMultiplier,
     });
+
+    if (activeMatchIsDaily) {
+      const { state: nextDaily } = markDailyGameDone(profile.accountId, activeGame.id);
+      setDailyProgress(nextDaily);
+    }
 
     setProfile(updated);
     setMatchEnd({ result, reward });
@@ -671,12 +687,9 @@ export const App: React.FC = () => {
             profile={profile}
             allAccounts={[profile]}
             cloudAccounts={cloudAccounts}
+            dailyProgress={dailyProgress}
             onLaunchGame={(g) => startMatchmaking(g)}
-            onMatchReady={(game, opponent, roomId) => launchGame(game, null, opponent, roomId)}
-            onPlayRandomPreview={() => {
-              sound.click();
-              setRouletteMode('preview');
-            }}
+            onMatchReady={(game, opponent, roomId, isDaily) => launchGame(game, null, opponent, roomId, Boolean(isDaily))}
             onStartDuel={handleStartDuel}
             onOpenDuelLobby={(inviteId) => setActiveDuelInviteId(inviteId)}
             onAddFriend={handleAddFriend}
