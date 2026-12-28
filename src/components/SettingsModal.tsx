@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   Bug,
   Check,
+  Lightbulb,
   Copy,
   FlaskConical,
   Gift,
@@ -15,8 +16,18 @@ import {
 } from 'lucide-react';
 import { REDEEM_CATALOG, type BugReportEntry, type PlayerProfile } from '../core/ranking';
 import { sound } from '../core/sound';
+import { supabase } from '../core/supabase';
 
-type SettingsTab = 'audio' | 'account' | 'redeem' | 'bug' | 'dev';
+type SettingsTab = 'audio' | 'account' | 'redeem' | 'bug' | 'ideas' | 'dev';
+
+interface SuggestionRow {
+  id: string;
+  display_name: string | null;
+  tag: string | null;
+  category: string;
+  message: string;
+  created_at: string;
+}
 
 interface SettingsModalProps {
   profile: PlayerProfile;
@@ -54,6 +65,51 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
   const [bugCategory, setBugCategory] = useState('Gameplay');
   const [bugMessage, setBugMessage] = useState('');
   const [bugSent, setBugSent] = useState(false);
+
+  const [ideaCategory, setIdeaCategory] = useState('New Game');
+  const [ideaMessage, setIdeaMessage] = useState('');
+  const [ideaBusy, setIdeaBusy] = useState(false);
+  const [ideaFeedback, setIdeaFeedback] = useState<{ ok: boolean; message: string } | null>(null);
+  const [suggestions, setSuggestions] = useState<SuggestionRow[]>([]);
+
+  const loadSuggestions = async () => {
+    if (!supabase) return;
+    const { data } = await supabase
+      .from('player_suggestions')
+      .select('id, display_name, tag, category, message, created_at')
+      .order('created_at', { ascending: false })
+      .limit(30);
+    if (data) setSuggestions(data as SuggestionRow[]);
+  };
+
+  useEffect(() => {
+    if (tab === 'ideas') void loadSuggestions();
+  }, [tab]);
+
+  const handleIdeaSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const msg = ideaMessage.trim();
+    if (msg.length < 3 || ideaBusy || !supabase) return;
+    setIdeaBusy(true);
+    setIdeaFeedback(null);
+    const { error } = await supabase.from('player_suggestions').insert({
+      user_id: profile.accountId,
+      display_name: profile.customization.displayName,
+      tag: profile.tag,
+      category: ideaCategory,
+      message: msg.slice(0, 1000),
+    });
+    setIdeaBusy(false);
+    if (error) {
+      sound.error();
+      setIdeaFeedback({ ok: false, message: 'Could not send suggestion. Please try again.' });
+      return;
+    }
+    sound.win();
+    setIdeaMessage('');
+    setIdeaFeedback({ ok: true, message: 'Suggestion sent! Thanks for helping shape ThePit.' });
+    void loadSuggestions();
+  };
 
   const isDev =
     profile.role === 'dev' || profile.redeemedCodes.includes('PIT-DEV-9X4K-7Q2M-2026');
@@ -97,7 +153,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
               ThePit Settings
             </h3>
             <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginTop: 2 }}>
-              Audio, account, redeem codes &amp; bug reports
+              Audio, account, redeem codes, bug reports &amp; suggestions
             </div>
           </div>
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close settings">
@@ -138,6 +194,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
             onClick={() => setTab('bug')}
           >
             <Bug size={14} /> Bug
+          </button>
+          <button
+            type="button"
+            className={`nav-tab ${tab === 'ideas' ? 'active' : ''}`}
+            style={{ flex: 1, justifyContent: 'center' }}
+            onClick={() => setTab('ideas')}
+          >
+            <Lightbulb size={14} /> Ideas
           </button>
           {isDev && (
             <button
@@ -464,7 +528,89 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({
           </div>
         )}
 
-        {/* TAB 5: DEV TOOLS (DEV ONLY) */}
+        {/* TAB 5: SUGGESTIONS / IDEAS */}
+        {tab === 'ideas' && (
+          <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
+            <div style={{ fontSize: '0.84rem', color: 'var(--ink-2)', lineHeight: 1.5 }}>
+              Have an idea for a new game, a fun game mode, or a way to play with friends? Send it straight to the ThePit team.
+            </div>
+            <form onSubmit={(e) => void handleIdeaSubmit(e)} style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                {['New Game', 'Game Mode', 'Party / Friends', 'Rewards & Cosmetics', 'Other'].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    className={`filter-pill ${ideaCategory === cat ? 'active' : ''}`}
+                    onClick={() => setIdeaCategory(cat)}
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+              <textarea
+                rows={4}
+                required
+                maxLength={1000}
+                className="text-input"
+                style={{ resize: 'vertical', fontFamily: 'inherit' }}
+                placeholder="e.g. Add Dominoes 1v1, a 2v2 Blackjack mode, a tournament bracket for friends..."
+                value={ideaMessage}
+                onChange={(e) => {
+                  setIdeaMessage(e.target.value);
+                  setIdeaFeedback(null);
+                }}
+              />
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                <span className="mono" style={{ fontSize: '0.74rem', color: 'var(--ink-3)' }}>
+                  {ideaMessage.length}/1000
+                </span>
+                <button type="submit" className="btn btn-primary btn-sm" disabled={ideaBusy || ideaMessage.trim().length < 3}>
+                  <Lightbulb size={14} /> {ideaBusy ? 'Sending...' : 'Submit Suggestion'}
+                </button>
+              </div>
+            </form>
+
+            {ideaFeedback && (
+              <div style={{ fontSize: '0.84rem', fontWeight: 600, color: ideaFeedback.ok ? 'var(--success)' : 'var(--danger)' }}>
+                {ideaFeedback.message}
+              </div>
+            )}
+
+            {suggestions.length > 0 && (
+              <div style={{ borderTop: '1px solid var(--border)', paddingTop: 12 }}>
+                <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginBottom: 8, fontWeight: 600 }}>
+                  {isDev ? `All Player Suggestions (${suggestions.length})` : `Your Suggestions (${suggestions.length})`}
+                </div>
+                <div style={{ maxHeight: 170, overflowY: 'auto', display: 'flex', flexDirection: 'column', gap: 6 }}>
+                  {suggestions.map((s) => (
+                    <div
+                      key={s.id}
+                      style={{
+                        padding: '8px 10px',
+                        borderRadius: 8,
+                        background: 'var(--surface-subtle)',
+                        border: '1px solid var(--border)',
+                        fontSize: '0.8rem',
+                        lineHeight: 1.45,
+                      }}
+                    >
+                      <div style={{ display: 'flex', justifyContent: 'space-between', gap: 8, marginBottom: 2 }}>
+                        <strong style={{ color: 'var(--accent)' }}>[{s.category}]</strong>
+                        <span className="mono" style={{ fontSize: '0.7rem', color: 'var(--ink-3)' }}>
+                          {isDev && s.display_name ? `${s.display_name}${s.tag || ''} · ` : ''}
+                          {new Date(s.created_at).toLocaleDateString()}
+                        </span>
+                      </div>
+                      <span style={{ whiteSpace: 'pre-wrap' }}>{s.message}</span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 6: DEV TOOLS (DEV ONLY) */}
         {tab === 'dev' && isDev && (
           <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
             <div style={{ fontSize: '0.84rem', color: 'var(--ink-2)', lineHeight: 1.5 }}>

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { Lock, LogIn, Mail, User, UserPlus } from 'lucide-react';
 import { sound } from '../core/sound';
+import { WinterSnowfall } from './WinterSnowfall';
 
 interface AuthGateProps {
   onSignIn: (
@@ -57,8 +58,10 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onSignIn, onSignUp }) => {
         display: 'grid',
         placeItems: 'center',
         padding: 16,
+        position: 'relative',
       }}
     >
+      <WinterSnowfall />
       <div
         className="editorial-card"
         style={{
@@ -67,6 +70,8 @@ export const AuthGate: React.FC<AuthGateProps> = ({ onSignIn, onSignUp }) => {
           display: 'flex',
           flexDirection: 'column',
           gap: 20,
+          position: 'relative',
+          zIndex: 2,
         }}
       >
         {/* Brand Header */}
