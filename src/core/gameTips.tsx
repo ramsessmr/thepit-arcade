@@ -104,15 +104,15 @@ export const GAME_QUICK_TIPS: Record<string, GameQuickTip> = {
       </svg>
     ),
   },
-  poker: {
-    sentence: 'Combine your 2 hole cards with 5 community cards to make the best 5-card hand or force a fold.',
+  blackjack: {
+    sentence: 'Beat the shared Dealer (<=21) and outscore your rival. First to 3 hand wins takes the match (1× Double = 2 pts).',
     diagram: (
       <svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true">
-        <rect x="6" y="3" width="22" height="28" rx="4" fill="#FAF8F3" />
-        <text x="10" y="21" fill="#111" fontSize="11" fontWeight="800">A♠</text>
-        <rect x="32" y="3" width="22" height="28" rx="4" fill="#FAF8F3" />
-        <text x="36" y="21" fill="#DC2626" fontSize="11" fontWeight="800">K♥</text>
-        <text x="64" y="21" fill="#C6F135" fontSize="11" fontWeight="800">ALL-IN</text>
+        <rect x="4" y="3" width="22" height="28" rx="4" fill="#FAF8F3" />
+        <text x="8" y="21" fill="#111" fontSize="11" fontWeight="800">A♠</text>
+        <rect x="22" y="3" width="22" height="28" rx="4" fill="#FAF8F3" stroke="#10B981" strokeWidth="1.2" />
+        <text x="26" y="21" fill="#DC2626" fontSize="11" fontWeight="800">10</text>
+        <text x="52" y="21" fill="#C6F135" fontSize="11" fontWeight="800">21 · 2x</text>
       </svg>
     ),
   },

@@ -2,7 +2,7 @@ import type { GameModule } from '../core/types';
 import { chessModule } from './chess/ChessGame';
 import { backgammonModule } from './backgammon/BackgammonGame';
 import { rummyModule } from './rummy/RummyGame';
-import { pokerModule } from './poker/PokerGame';
+import { blackjackModule } from './blackjack/BlackjackGame';
 import { checkersModule } from './checkers/CheckersGame';
 import { othelloModule } from './othello/OthelloGame';
 import { connect4Module } from './connect4/Connect4Game';
@@ -12,7 +12,7 @@ export const GAMES: GameModule[] = [
   chessModule,
   backgammonModule,
   rummyModule,
-  pokerModule,
+  blackjackModule,
   checkersModule,
   othelloModule,
   connect4Module,

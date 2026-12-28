@@ -23,7 +23,7 @@ const PACK_SECTIONS = [
   {
     title: 'Card Decks & Tile Sets',
     items: [
-      'Texas Hold\'em card backs: Geometric, Minimalist & Vintage Brass',
+      'Blackjack 1v1 card backs: Geometric, Minimalist & Vintage Brass',
       'Tile Rummy sets: High-Contrast Bold & Editorial Serif ivory tiles',
     ],
   },
