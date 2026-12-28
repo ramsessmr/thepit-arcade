@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Check, Copy, Dices, RefreshCw, Swords, Trash2, UserCheck, UserPlus, X } from 'lucide-react';
+import { Check, Copy, Dices, RefreshCw, Swords, Trash2, UserCheck, UserPlus, Users, X } from 'lucide-react';
+import { createPartyLobby } from '../core/party';
 import {
   type DuelMode,
   type FriendEntry,
@@ -35,11 +36,13 @@ interface FriendsViewProps {
   profile: PlayerProfile;
   onStartDuel: (duel: ActiveDuelConfig) => void;
   onOpenDuelLobby: (inviteId: string) => void;
+  onOpenPartyLobby: (lobbyId: string) => void;
 }
 
 export const FriendsView: React.FC<FriendsViewProps> = ({
   profile,
   onOpenDuelLobby,
+  onOpenPartyLobby,
 }) => {
   const [inputVal, setInputVal] = useState('');
   const [sending, setSending] = useState(false);
@@ -683,13 +686,13 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               </button>
             </div>
 
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 16 }}>
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 10 }}>
               {(
                 [
-                  { id: 'single', label: 'Single Match', sub: '1 game, winner takes ELO' },
-                  { id: 'bo3', label: 'Best of 3', sub: '3 rotating games, first to 2' },
-                  { id: 'draft', label: 'Draft / Coin-Flip', sub: 'Each picks 1, coin decides' },
-                  { id: 'blind', label: 'Blind Pick', sub: 'Mystery game revealed on accept' },
+                  { id: 'single', label: 'Single Match', sub: 'Friendly (0 ELO) · You pick, friend accepts' },
+                  { id: 'bo3', label: 'Best of 3', sub: 'Friendly (0 ELO) · 3 rotating games' },
+                  { id: 'draft', label: 'Draft / Coin-Flip', sub: 'Friendly (0 ELO) · Coin decides' },
+                  { id: 'blind', label: 'Blind Pick', sub: 'Friendly (0 ELO) · Mystery wheel' },
                 ] as const
               ).map((m) => (
                 <button
@@ -714,6 +717,50 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
                 </button>
               ))}
             </div>
+
+            {/* Multiplayer Party (2-4 Players · UNO or Blackjack) */}
+            <button
+              type="button"
+              disabled={sendingDuel}
+              onClick={async () => {
+                sound.rollSelect();
+                setSendingDuel(true);
+                const lobby = await createPartyLobby(profile, 'uno', [duelTarget.id]);
+                setSendingDuel(false);
+                if (lobby) {
+                  setDuelTarget(null);
+                  onOpenPartyLobby(lobby.id);
+                } else {
+                  setDuelError('Could not create Party Lobby. Please try again.');
+                }
+              }}
+              style={{
+                width: '100%',
+                padding: '12px 14px',
+                borderRadius: 10,
+                textAlign: 'left',
+                marginBottom: 16,
+                background: 'rgba(198, 241, 53, 0.08)',
+                border: '1.5px solid rgba(198, 241, 53, 0.45)',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'space-between',
+                gap: 10,
+                cursor: 'pointer',
+              }}
+            >
+              <div>
+                <div style={{ fontWeight: 800, fontSize: '0.88rem', color: 'var(--accent)', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Users size={15} /> Multiplayer Party (2–4 Players)
+                </div>
+                <div style={{ fontSize: '0.75rem', color: 'var(--ink-2)', marginTop: 2 }}>
+                  Friendly (0 ELO) · Host picks UNO or Blackjack &amp; invites up to 4 players
+                </div>
+              </div>
+              <span style={{ fontSize: '0.76rem', fontWeight: 800, color: 'var(--accent)', whiteSpace: 'nowrap' }}>
+                Open Lobby →
+              </span>
+            </button>
 
             {duelMode !== 'blind' && (
               <div style={{ marginBottom: 16 }}>

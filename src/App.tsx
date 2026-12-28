@@ -53,6 +53,14 @@ import { RouletteModal } from './components/RouletteModal';
 import { MatchmakingModal } from './components/MatchmakingModal';
 import { MatchBanModal } from './components/MatchBanModal';
 import { DuelLobbyModal } from './components/DuelLobbyModal';
+import { PartyLobbyModal } from './components/PartyLobbyModal';
+import { PartyGameArena } from './components/PartyGameArena';
+import {
+  declinePartyInvite,
+  fetchIncomingPartyInvites,
+  joinPartyLobby,
+  type PartyLobbyRow,
+} from './core/party';
 import { MatchSummaryModal } from './components/MatchSummaryModal';
 import { SettingsModal } from './components/SettingsModal';
 import { SupportModal } from './components/SupportModal';
@@ -145,6 +153,10 @@ export const App: React.FC = () => {
   const [activeDuel, setActiveDuel] = useState<ActiveDuelConfig | null>(null);
   const [activeDuelInviteId, setActiveDuelInviteId] = useState<string | null>(null);
   const [incomingDuels, setIncomingDuels] = useState<CloudDuelInvite[]>([]);
+  const [activePartyLobbyId, setActivePartyLobbyId] = useState<string | null>(null);
+  const [activePartyMatch, setActivePartyMatch] = useState<PartyLobbyRow | null>(null);
+  const [incomingPartyInvites, setIncomingPartyInvites] = useState<PartyLobbyRow[]>([]);
+  const seenPartyIdsRef = useRef<Set<string>>(new Set());
   const seenDuelIdsRef = useRef<Set<string>>(new Set());
   const [searchingGame, setSearchingGame] = useState<GameModule | 'global' | null>(null);
   const [matchedOpponent, setMatchedOpponent] = useState<MatchmakingOpponent | null>(null);
@@ -380,12 +392,15 @@ export const App: React.FC = () => {
     return () => window.clearInterval(interval);
   }, [profile?.accountId, activeGame?.id]);
 
-  // Poll Supabase for incoming real-player duel invites (every 2.5s while in Hub)
+  // Poll Supabase for incoming real-player duel & party invites (every 2.5s while in Hub)
   useEffect(() => {
-    if (!profile || activeGame || activeDuelInviteId) return;
+    if (!profile || activeGame || activePartyMatch || activeDuelInviteId || activePartyLobbyId) return;
     let active = true;
     const check = async () => {
-      const list = await fetchPendingIncomingDuels(profile.accountId);
+      const [list, partyList] = await Promise.all([
+        fetchPendingIncomingDuels(profile.accountId),
+        fetchIncomingPartyInvites(profile.accountId),
+      ]);
       if (!active) return;
       for (const inv of list) {
         if (!seenDuelIdsRef.current.has(inv.id)) {
@@ -393,7 +408,14 @@ export const App: React.FC = () => {
           sound.rollSelect();
         }
       }
+      for (const pinv of partyList) {
+        if (!seenPartyIdsRef.current.has(pinv.id)) {
+          seenPartyIdsRef.current.add(pinv.id);
+          sound.rollSelect();
+        }
+      }
       setIncomingDuels(list);
+      setIncomingPartyInvites(partyList);
     };
     void check();
     const interval = window.setInterval(() => void check(), 2500);
@@ -401,7 +423,7 @@ export const App: React.FC = () => {
       active = false;
       window.clearInterval(interval);
     };
-  }, [profile?.accountId, activeGame, activeDuelInviteId]);
+  }, [profile?.accountId, activeGame, activePartyMatch, activeDuelInviteId, activePartyLobbyId]);
 
   const updateProfile = (updater: (p: PlayerProfile) => PlayerProfile) => {
     setProfile((prev) => {
@@ -705,6 +727,21 @@ export const App: React.FC = () => {
     setIncomingDuels((prev) => prev.filter((i) => i.id !== inviteId));
   };
 
+  const handleJoinIncomingParty = async (lobby: PartyLobbyRow) => {
+    sound.rollSelect();
+    const joined = await joinPartyLobby(lobby.id, profile);
+    setIncomingPartyInvites((prev) => prev.filter((p) => p.id !== lobby.id));
+    if (joined) {
+      setActivePartyLobbyId(joined.id);
+    }
+  };
+
+  const handleDeclineIncomingParty = async (lobbyId: string) => {
+    sound.click();
+    await declinePartyInvite(lobbyId, profile.accountId);
+    setIncomingPartyInvites((prev) => prev.filter((p) => p.id !== lobbyId));
+  };
+
   const handleGameFinish = (result: GameResult, eloPenaltyMultiplier = 1) => {
     if (!activeGame || matchEnd) return;
     clearActiveMatchSession(profile.accountId);
@@ -936,7 +973,26 @@ export const App: React.FC = () => {
       data-tile-set={profile.cosmetics.tileSet}
       data-uno-skin={profile.cosmetics.unoSkin || 'classic'}
     >
-      {activeGame && activePvp ? (
+      {activePartyMatch ? (
+        <div key={`party-${activePartyMatch.id}`} className="view-slide-in">
+          <PartyGameArena
+            initialLobby={activePartyMatch}
+            profile={profile}
+            onToggleSound={handleToggleSound}
+            onBackToLobby={(lobbyId) => {
+              setActivePartyMatch(null);
+              setActivePartyLobbyId(lobbyId);
+            }}
+            onExitToHub={(xpReward) => {
+              if (xpReward > 0) {
+                updateProfile((p) => ({ ...p, xp: p.xp + xpReward }));
+              }
+              setActivePartyMatch(null);
+              setActivePartyLobbyId(null);
+            }}
+          />
+        </div>
+      ) : activeGame && activePvp ? (
         <div key={`game-${activeGame.id}-${sessionKey}`} className="view-slide-in">
           <GameShell
             game={activeGame}
@@ -978,6 +1034,7 @@ export const App: React.FC = () => {
             }}
             onStartDuel={handleStartDuel}
             onOpenDuelLobby={(inviteId) => setActiveDuelInviteId(inviteId)}
+            onOpenPartyLobby={(lobbyId) => setActivePartyLobbyId(lobbyId)}
             onAddFriend={handleAddFriend}
             onRemoveFriend={handleRemoveFriend}
             onToggleSound={handleToggleSound}
@@ -1028,6 +1085,82 @@ export const App: React.FC = () => {
           onStartDuel={handleStartDuel}
           onClose={() => setActiveDuelInviteId(null)}
         />
+      )}
+
+      {activePartyLobbyId && !activePartyMatch && (
+        <PartyLobbyModal
+          lobbyId={activePartyLobbyId}
+          profile={profile}
+          onStartPartyGame={(lobby) => {
+            setActivePartyLobbyId(null);
+            setActivePartyMatch(lobby);
+          }}
+          onClose={() => setActivePartyLobbyId(null)}
+        />
+      )}
+
+      {/* Floating Incoming Party Invites (2–4 Players) */}
+      {!activeGame && !activePartyMatch && !activePartyLobbyId && incomingPartyInvites.length > 0 && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            right: 20,
+            zIndex: 1250,
+            display: 'flex',
+            flexDirection: 'column',
+            gap: 10,
+            maxWidth: 380,
+            width: 'calc(100vw - 32px)',
+          }}
+        >
+          {incomingPartyInvites.map((pinv) => {
+            const hostPlayer = pinv.players.find((p) => p.id === pinv.host_id) || pinv.players[0];
+            return (
+              <div
+                key={pinv.id}
+                className="editorial-card"
+                style={{
+                  padding: '16px 18px',
+                  borderColor: 'var(--accent)',
+                  boxShadow: '0 12px 32px rgba(0, 0, 0, 0.55)',
+                  background: 'var(--surface)',
+                }}
+              >
+                <div style={{ fontSize: '0.72rem', color: 'var(--accent)', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+                  🎉 Friendly Party Invite (2–4P · 0 ELO)
+                </div>
+                <div style={{ fontWeight: 800, fontSize: '1rem', marginTop: 4 }}>
+                  {hostPlayer?.displayName || 'Friend'}{' '}
+                  <span className="mono" style={{ fontSize: '0.82rem', color: 'var(--accent)' }}>
+                    {hostPlayer?.tag || ''}
+                  </span>
+                </div>
+                <div style={{ fontSize: '0.82rem', color: 'var(--ink-2)', marginTop: 2, marginBottom: 12 }}>
+                  Game: <strong>{pinv.game_id === 'blackjack' ? '🃏 Blackjack (2–4P)' : '🎴 UNO (2–4P)'}</strong> ·{' '}
+                  {pinv.players.length}/4 players in lobby
+                </div>
+                <div style={{ display: 'flex', gap: 8 }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    style={{ flex: 1 }}
+                    onClick={() => void handleJoinIncomingParty(pinv)}
+                  >
+                    Join Party
+                  </button>
+                  <button
+                    type="button"
+                    className="btn btn-danger btn-sm"
+                    onClick={() => void handleDeclineIncomingParty(pinv.id)}
+                  >
+                    Decline
+                  </button>
+                </div>
+              </div>
+            );
+          })}
+        </div>
       )}
 
       {/* Floating 10-Second Reconnect Grace Banner (after clicking Leave Match) */}
