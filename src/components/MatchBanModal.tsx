@@ -44,24 +44,31 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
   const [myBan, setMyBan] = useState<string | null>(null);
   const [oppBan, setOppBan] = useState<string | null>(null);
   const [oppLocked, setOppLocked] = useState(false);
-  const [phase, setPhase] = useState<'banning' | 'reveal'>('banning');
+  const [phase, setPhase] = useState<'banning' | 'spinning' | 'landed'>('banning');
+  const [remainingPool, setRemainingPool] = useState<GameModule[]>(GAMES);
+  const [wheelIdx, setWheelIdx] = useState(0);
   const [chosenGame, setChosenGame] = useState<GameModule | null>(null);
 
   const myBanRef = useRef<string | null>(null);
   const oppBanRef = useRef<string | null>(null);
   const resolvedRef = useRef(false);
+  const spinTimerRef = useRef<number | null>(null);
 
   const finalize = (finalMyBan: string | null, finalOppBan: string | null) => {
     if (resolvedRef.current) return;
     resolvedRef.current = true;
     const b1 = isP1 ? finalMyBan : finalOppBan;
     const b2 = isP1 ? finalOppBan : finalMyBan;
+    const remaining = GAMES.filter((g) => g.id !== b1 && g.id !== b2);
+    const pool = remaining.length > 0 ? remaining : GAMES;
     const winner = pickRemainingGame(roomId, b1, b2);
+    const targetIdx = Math.max(0, pool.findIndex((g) => g.id === winner.id));
+
     setMyBan(finalMyBan);
     setOppBan(finalOppBan);
+    setRemainingPool(pool);
     setChosenGame(winner);
-    setPhase('reveal');
-    sound.rollSelect();
+    setPhase('spinning');
 
     if (supabase) {
       void supabase
@@ -70,9 +77,26 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
         .eq('room_id', roomId);
     }
 
-    window.setTimeout(() => {
-      onResolved(winner);
-    }, 2300);
+    // Decelerating Blind-Pick style roulette spin across ONLY the remaining unbanned games
+    let step = 0;
+    const totalSteps = 16;
+    const spinTick = () => {
+      if (step < totalSteps) {
+        setWheelIdx((targetIdx + totalSteps - step) % pool.length);
+        sound.rollTick(step);
+        step++;
+        const delay = 65 + Math.round(step * step * 0.9);
+        spinTimerRef.current = window.setTimeout(spinTick, delay);
+      } else {
+        setWheelIdx(targetIdx);
+        sound.rollSelect();
+        setPhase('landed');
+        spinTimerRef.current = window.setTimeout(() => {
+          onResolved(winner);
+        }, 1150);
+      }
+    };
+    spinTick();
   };
 
   useEffect(() => {
@@ -127,6 +151,7 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
       active = false;
       window.clearInterval(poll);
       window.clearInterval(countdown);
+      if (spinTimerRef.current) window.clearTimeout(spinTimerRef.current);
     };
   }, [roomId, isP1, player1Id, player2Id]);
 
@@ -300,21 +325,62 @@ export const MatchBanModal: React.FC<MatchBanModalProps> = ({
               </div>
             </div>
 
-            {chosenGame && (
+            <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 700, marginBottom: 10 }}>
+              {phase === 'landed'
+                ? 'SELECTED FROM REMAINING POOL'
+                : `SPINNING REMAINING ${remainingPool.length} GAMES...`}
+            </div>
+
+            <div
+              style={{
+                display: 'grid',
+                gridTemplateColumns: 'repeat(3, minmax(0, 1fr))',
+                gap: 8,
+                marginBottom: 14,
+              }}
+            >
+              {remainingPool.map((g, idx) => {
+                const activeSlot = idx === wheelIdx;
+                return (
+                  <div
+                    key={g.id}
+                    style={{
+                      padding: '10px 6px',
+                      borderRadius: 10,
+                      background: activeSlot ? 'var(--accent-muted)' : 'var(--surface-subtle)',
+                      border: activeSlot ? '2px solid var(--accent)' : '1px solid var(--border)',
+                      transform: activeSlot ? 'scale(1.04)' : 'scale(1)',
+                      transition: 'all 0.08s ease',
+                    }}
+                  >
+                    <div style={{ fontSize: '1.35rem' }}>{g.icon}</div>
+                    <div
+                      style={{
+                        fontSize: '0.72rem',
+                        fontWeight: 700,
+                        marginTop: 2,
+                        color: activeSlot ? 'var(--accent)' : 'var(--ink-2)',
+                      }}
+                    >
+                      {g.title}
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {phase === 'landed' && chosenGame && (
               <div
                 style={{
-                  padding: 16,
-                  borderRadius: 12,
-                  background: 'var(--accent-muted)',
-                  border: '1.5px solid var(--accent)',
+                  fontSize: '1.15rem',
+                  fontWeight: 800,
+                  color: 'var(--success)',
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: 6,
                 }}
               >
-                <div style={{ fontSize: '0.72rem', fontWeight: 700, color: 'var(--accent)', display: 'inline-flex', alignItems: 'center', gap: 5 }}>
-                  <Check size={13} /> SELECTED FROM REMAINING POOL
-                </div>
-                <div style={{ fontSize: '1.45rem', fontWeight: 800, marginTop: 4 }}>
-                  {chosenGame.icon} {chosenGame.title}
-                </div>
+                <Check size={16} /> Starting {chosenGame.icon} {chosenGame.title}!
               </div>
             )}
           </>
