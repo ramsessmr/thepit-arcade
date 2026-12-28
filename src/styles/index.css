@@ -1853,6 +1853,33 @@ body {
   z-index: 1;
 }
 
+@keyframes victoryBurstOut {
+  0% {
+    opacity: 0;
+    transform: translate(-50%, -50%) scale(0.35) rotate(0deg);
+  }
+  18% {
+    opacity: 1;
+  }
+  80% {
+    opacity: 0.9;
+  }
+  100% {
+    opacity: 0;
+    transform: translate(calc(-50% + var(--vx, 0px)), calc(-50% + var(--vy, 0px))) scale(var(--vscale, 1)) rotate(var(--vrot, 120deg));
+  }
+}
+
+.victory-burst-particle {
+  position: absolute;
+  pointer-events: none;
+  user-select: none;
+  animation-name: victoryBurstOut;
+  animation-timing-function: cubic-bezier(0.16, 1, 0.3, 1);
+  animation-fill-mode: forwards;
+  will-change: transform, opacity;
+}
+
 .name-anim-flame {
   background: linear-gradient(90deg, #EF4444, #F97316, #FDE047, #EF4444);
   background-size: 220% 220%;

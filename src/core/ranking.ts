@@ -89,6 +89,11 @@ export interface CosmeticPreferences {
   tileSet: TileSetId;
   soundPack: SoundPackId;
   matchCardTheme: MatchCardThemeId;
+  chessSkin?: string;
+  connect4Skin?: string;
+  checkersSkin?: string;
+  othelloSkin?: string;
+  victoryEffect?: 'none' | 'snow_burst' | 'gold_confetti' | 'lime_sparks' | 'crimson_flame';
 }
 
 export const SUPPORTER_REDEEM_CODE = 'THEPIT-SUPPORTER-699-X7Q4';
@@ -624,6 +629,11 @@ export function getDefaultCosmetics(): CosmeticPreferences {
     tileSet: 'classic',
     soundPack: 'tactile-wood',
     matchCardTheme: 'minimal-dark',
+    chessSkin: 'classic',
+    connect4Skin: 'classic',
+    checkersSkin: 'classic',
+    othelloSkin: 'classic',
+    victoryEffect: 'none',
   };
 }
 

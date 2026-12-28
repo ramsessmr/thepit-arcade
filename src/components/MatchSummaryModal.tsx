@@ -16,6 +16,7 @@ import type { GameModule, GameResult } from '../core/types';
 import type { MatchRewardSummary, PlayerProfile } from '../core/ranking';
 import type { ActiveDuelConfig } from './FriendsView';
 import { supabase } from '../core/supabase';
+import { VictoryEffectsOverlay } from './VictoryEffectsOverlay';
 import { sound } from '../core/sound';
 
 interface MatchSummaryModalProps {
@@ -288,6 +289,9 @@ export const MatchSummaryModal: React.FC<MatchSummaryModalProps> = ({
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Match summary">
+      {isWin && profile.cosmetics.victoryEffect && profile.cosmetics.victoryEffect !== 'none' && (
+        <VictoryEffectsOverlay effect={profile.cosmetics.victoryEffect} />
+      )}
       <div className="modal-card" style={{ maxWidth: 490 }}>
         <div style={{ fontSize: '0.78rem', fontWeight: 600, color: 'var(--ink-3)', marginBottom: 4 }}>
           ThePit · {game.title} vs {reward.matchEntry.opponentName}

@@ -21,6 +21,7 @@ import {
   type TileSetId,
   TITLE_OPTIONS,
 } from '../core/ranking';
+import { SHOP_COSMETICS, type VictoryEffectId } from '../core/cosmeticsCatalog';
 import { sound } from '../core/sound';
 
 interface ProfileViewProps {
@@ -586,6 +587,103 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                     }}
                   >
                     {!unlocked && <Lock size={12} />} {opt.label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
+
+        {/* Shop Piece Skins & Victory Effects (Equip Owned / Preview Locked) */}
+        <div style={{ borderTop: '1px solid var(--border)', paddingTop: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
+          <div style={{ fontSize: '0.8rem', color: 'var(--ink-2)', fontWeight: 700 }}>
+            Shop Piece Skins &amp; Victory Explosions {hasAllCosmetics ? '(All Unlocked)' : '(Purchase in Shop — Coming Soon)'}
+          </div>
+
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
+            {(
+              [
+                { slot: 'chessSkin', label: 'Chess Piece Skins', category: 'chess' },
+                { slot: 'connect4Skin', label: 'Connect 4 Disc Skins', category: 'connect4' },
+                { slot: 'checkersSkin', label: 'Checkers Piece Skins', category: 'checkers' },
+                { slot: 'othelloSkin', label: 'Othello Disc Skins', category: 'othello' },
+              ] as const
+            ).map((group) => {
+              const items = SHOP_COSMETICS.filter((c) => c.category === group.category);
+              const currentVal = (profile.cosmetics[group.slot] as string | undefined) || 'classic';
+              return (
+                <div key={group.slot}>
+                  <div style={{ fontSize: '0.76rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
+                    {group.label}
+                  </div>
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: 7 }}>
+                    <button
+                      type="button"
+                      className={`btn btn-sm ${currentVal === 'classic' ? 'btn-primary' : 'btn-secondary'}`}
+                      onClick={() => {
+                        sound.click();
+                        onUpdateCosmetics({ [group.slot]: 'classic' });
+                      }}
+                    >
+                      Classic (Default)
+                    </button>
+                    {items.map((item) => {
+                      const unlocked = hasAllCosmetics;
+                      const selected = currentVal === item.slotValue;
+                      return (
+                        <button
+                          key={item.id}
+                          type="button"
+                          disabled={!unlocked}
+                          className={`btn btn-sm ${selected ? 'btn-primary' : 'btn-secondary'}`}
+                          onClick={() => {
+                            sound.move();
+                            onUpdateCosmetics({ [group.slot]: item.slotValue });
+                          }}
+                          title={unlocked ? item.description : 'Available in Shop (Coming Soon)'}
+                        >
+                          {!unlocked && <Lock size={12} />} {item.icon} {item.name}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          {/* Victory Explosion Effects */}
+          <div>
+            <div style={{ fontSize: '0.76rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
+              Victory Screen Explosion Effect
+            </div>
+            <div style={{ display: 'flex', flexWrap: 'wrap', gap: 8 }}>
+              <button
+                type="button"
+                className={`btn btn-sm ${(profile.cosmetics.victoryEffect || 'none') === 'none' ? 'btn-primary' : 'btn-secondary'}`}
+                onClick={() => {
+                  sound.click();
+                  onUpdateCosmetics({ victoryEffect: 'none' });
+                }}
+              >
+                None (Default)
+              </button>
+              {SHOP_COSMETICS.filter((c) => c.category === 'victory').map((item) => {
+                const unlocked = hasAllCosmetics;
+                const selected = profile.cosmetics.victoryEffect === item.slotValue;
+                return (
+                  <button
+                    key={item.id}
+                    type="button"
+                    disabled={!unlocked}
+                    className={`btn btn-sm ${selected ? 'btn-primary' : 'btn-secondary'}`}
+                    onClick={() => {
+                      sound.win();
+                      onUpdateCosmetics({ victoryEffect: item.slotValue as VictoryEffectId });
+                    }}
+                    title={unlocked ? item.description : 'Available in Shop (Coming Soon)'}
+                  >
+                    {!unlocked && <Lock size={12} />} {item.icon} {item.name}
                   </button>
                 );
               })}
