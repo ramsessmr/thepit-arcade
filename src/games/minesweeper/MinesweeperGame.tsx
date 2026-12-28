@@ -578,19 +578,22 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                       placeItems: 'center',
                       cursor: iAlreadyMoved && state.roundActive ? 'wait' : 'pointer',
                       background: isPendingOpening
-                        ? 'rgba(198, 241, 53, 0.2)'
+                        ? 'rgba(198, 241, 53, 0.22)'
                         : cell.revealed
                         ? cell.hasMine
-                          ? 'rgba(248, 113, 113, 0.22)'
-                          : '#121216'
-                        : '#22222A',
+                          ? 'rgba(248, 113, 113, 0.28)'
+                          : '#101116'
+                        : '#3A3D4C',
                       border: isPendingOpening
                         ? '1.5px solid var(--accent)'
                         : cell.revealed
                         ? cell.hasMine
                           ? '1.5px solid #F87171'
-                          : '1px solid #24242C'
-                        : '1px solid #353542',
+                          : '1px solid #22242E'
+                        : '1px solid #565A6E',
+                      boxShadow: cell.revealed
+                        ? 'inset 0 1px 3px rgba(0, 0, 0, 0.55)'
+                        : 'inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 4px rgba(0, 0, 0, 0.35)',
                       color:
                         cell.revealed && cell.adjacent > 0
                           ? NUMBER_COLORS[cell.adjacent] || '#F4F4F6'
