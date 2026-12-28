@@ -30,7 +30,16 @@ import {
   updateCloudPresence,
 } from './core/supabase';
 import { sound } from './core/sound';
-import { buildPvpContext, type PvpContext, reportPvpForfeit } from './core/pvp';
+import {
+  buildPvpContext,
+  checkLiveMatchStatus,
+  clearActiveMatchSession,
+  loadActiveMatchSession,
+  type PersistedMatchSession,
+  type PvpContext,
+  reportPvpForfeit,
+  saveActiveMatchSession,
+} from './core/pvp';
 import {
   type DailyProgressState,
   loadDailyProgress,
@@ -148,7 +157,13 @@ export const App: React.FC = () => {
     result: GameResult;
     reward: MatchRewardSummary;
   } | null>(null);
+  const [pendingLeave, setPendingLeave] = useState<{
+    session: PersistedMatchSession;
+    secondsLeft: number;
+  } | null>(null);
+  const [abandonNotice, setAbandonNotice] = useState<string | null>(null);
   const matchStartRef = useRef<number>(Date.now());
+  const restoredMatchRef = useRef<string | null>(null);
 
   // Restore Supabase session on startup (respecting "Remember me")
   useEffect(() => {
@@ -201,6 +216,148 @@ export const App: React.FC = () => {
     sound.setPack(profile.cosmetics.soundPack);
     setDailyProgress(loadDailyProgress(profile.accountId));
   }, [profile?.accountId, profile?.soundEnabled, profile?.soundVolume, profile?.cosmetics.soundPack]);
+
+  // Auto-restore active match after page refresh or reopening browser (before 10m disconnect)
+  useEffect(() => {
+    if (!profile || restoredMatchRef.current === profile.accountId) return;
+    restoredMatchRef.current = profile.accountId;
+
+    const saved = loadActiveMatchSession(profile.accountId);
+    if (!saved) return;
+
+    const gameObj = GAMES.find((g) => g.id === saved.gameId);
+    if (!gameObj) {
+      clearActiveMatchSession(profile.accountId);
+      return;
+    }
+
+    // Case 1: Player clicked Leave Match (10s grace window)
+    if (saved.leftAt) {
+      const elapsedSec = Math.floor((Date.now() - saved.leftAt) / 1000);
+      const rem = 10 - elapsedSec;
+      if (rem > 0) {
+        setPendingLeave({ session: saved, secondsLeft: rem });
+      } else {
+        // 10s expired while page was refreshed -> finalize abandon loss
+        clearActiveMatchSession(profile.accountId);
+        const pvpCtx = buildPvpContext({
+          roomId: saved.roomId,
+          gameId: saved.gameId,
+          myId: profile.accountId,
+          myName: profile.customization.displayName,
+          opponentId: saved.opponent.id,
+          opponentName: saved.opponent.displayName,
+          opponentTag: saved.opponent.tag,
+          opponentElo: saved.opponent.elo,
+          isBot: saved.isBot,
+        });
+        void reportPvpForfeit(pvpCtx, `${profile.customization.displayName} left the match and did not reconnect within 10s.`);
+        const { profile: updated } = applyMatchResult(profile, {
+          gameId: gameObj.id,
+          gameTitle: gameObj.title,
+          outcome: 'loss',
+          reason: 'Abandoned match (failed to reconnect within 10s).',
+          opponentName: saved.opponent.displayName,
+          opponentElo: saved.opponent.elo,
+          durationSec: Math.max(1, Math.round((Date.now() - saved.startedAt) / 1000)),
+          isDailyMatch: saved.isDaily,
+          isBotMatch: Boolean(saved.isBot),
+          eloPenaltyMultiplier: 1.0,
+        });
+        setProfile(updated);
+        setAbandonNotice(`You did not reconnect to ${gameObj.title} within 10s — match counted as a loss.`);
+      }
+      return;
+    }
+
+    // Case 2: Page Refresh (F5) or Alt+F4 reopen -> verify live match is still active & jump straight back in!
+    let cancelled = false;
+    (async () => {
+      if (!saved.isBot) {
+        const live = await checkLiveMatchStatus(saved.roomId);
+        if (cancelled) return;
+        if (live.status === 'finished' || live.status === 'missing') {
+          clearActiveMatchSession(profile.accountId);
+          return;
+        }
+      }
+      if (cancelled) return;
+      const pvpCtx = buildPvpContext({
+        roomId: saved.roomId,
+        gameId: gameObj.id,
+        myId: profile.accountId,
+        myName: profile.customization.displayName,
+        opponentId: saved.opponent.id,
+        opponentName: saved.opponent.displayName,
+        opponentTag: saved.opponent.tag,
+        opponentElo: saved.opponent.elo,
+        isBot: saved.isBot,
+      });
+      matchStartRef.current = saved.startedAt;
+      setMatchedOpponent(saved.opponent);
+      setActivePvp(pvpCtx);
+      setActiveMatchIsDaily(saved.isDaily);
+      setRematchCount(saved.rematchCount);
+      setActiveGame(gameObj);
+      setLastGameId(gameObj.id);
+      setSessionKey((k) => k + 1);
+    })();
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile?.accountId]);
+
+  // 10-second live countdown when user clicked Leave Match
+  useEffect(() => {
+    if (!pendingLeave || !profile) return;
+    const id = window.setInterval(() => {
+      const elapsed = Math.floor((Date.now() - (pendingLeave.session.leftAt || Date.now())) / 1000);
+      const rem = Math.max(0, 10 - elapsed);
+      if (rem <= 0) {
+        window.clearInterval(id);
+        const sess = pendingLeave.session;
+        setPendingLeave(null);
+        clearActiveMatchSession(profile.accountId);
+        const gameObj = GAMES.find((g) => g.id === sess.gameId);
+        const pvpCtx = buildPvpContext({
+          roomId: sess.roomId,
+          gameId: sess.gameId,
+          myId: profile.accountId,
+          myName: profile.customization.displayName,
+          opponentId: sess.opponent.id,
+          opponentName: sess.opponent.displayName,
+          opponentTag: sess.opponent.tag,
+          opponentElo: sess.opponent.elo,
+          isBot: sess.isBot,
+        });
+        void reportPvpForfeit(
+          pvpCtx,
+          `${profile.customization.displayName} left the match and did not reconnect within 10s.`
+        );
+        sound.lose();
+        const { profile: updated, reward } = applyMatchResult(profile, {
+          gameId: sess.gameId,
+          gameTitle: gameObj?.title || sess.gameId,
+          outcome: 'loss',
+          reason: 'Abandoned match (did not reconnect within 10s).',
+          opponentName: sess.opponent.displayName,
+          opponentElo: sess.opponent.elo,
+          durationSec: Math.max(1, Math.round((Date.now() - sess.startedAt) / 1000)),
+          isDailyMatch: sess.isDaily,
+          isBotMatch: Boolean(sess.isBot),
+          eloPenaltyMultiplier: 1.0,
+        });
+        setProfile(updated);
+        setAbandonNotice(
+          `Reconnect window expired for ${gameObj?.title || 'match'} vs ${sess.opponent.displayName} (${reward.eloDelta} ELO).`
+        );
+      } else {
+        setPendingLeave((prev) => (prev ? { ...prev, secondsLeft: rem } : null));
+      }
+    }, 300);
+    return () => window.clearInterval(id);
+  }, [pendingLeave?.session.roomId, pendingLeave?.session.leftAt, profile?.accountId]);
 
   // Auto-sync profile updates to Supabase Cloud
   useEffect(() => {
@@ -295,11 +452,13 @@ export const App: React.FC = () => {
 
   const handleSignOut = async () => {
     if (profile) {
+      clearActiveMatchSession(profile.accountId);
       await setCloudOffline(profile.accountId);
     }
     await signOutCloud();
     window.sessionStorage.removeItem(SESSION_ALIVE_KEY);
     sound.click();
+    setPendingLeave(null);
     setActiveGame(null);
     setActiveDuel(null);
     setMatchEnd(null);
@@ -484,6 +643,17 @@ export const App: React.FC = () => {
     });
 
     matchStartRef.current = Date.now();
+    saveActiveMatchSession(profile.accountId, {
+      gameId: game.id,
+      roomId: finalRoom,
+      opponent: opp,
+      isDaily,
+      rematchCount: nextRematchCount,
+      startedAt: matchStartRef.current,
+      isBot,
+    });
+    setPendingLeave(null);
+    setAbandonNotice(null);
     runWithViewTransition(() => {
       setRouletteMode(null);
       setSearchingGame(null);
@@ -526,6 +696,8 @@ export const App: React.FC = () => {
 
   const handleGameFinish = (result: GameResult, eloPenaltyMultiplier = 1) => {
     if (!activeGame || matchEnd) return;
+    clearActiveMatchSession(profile.accountId);
+    setPendingLeave(null);
 
     if (result.outcome === 'win') sound.win();
     else if (result.outcome === 'loss') sound.lose();
@@ -623,11 +795,71 @@ export const App: React.FC = () => {
   };
 
   const handleLeaveMidMatch = () => {
-    if (activePvp) {
-      void reportPvpForfeit(activePvp, `${profile.customization.displayName} abandoned the match.`);
-    }
-    // Abandoning mid-match counts as a full ELO loss (100%)
-    handleGameFinish({ outcome: 'loss', reason: 'Abandoned match (full ELO loss).' }, 1.0);
+    if (!activeGame || !activePvp) return;
+    sound.click();
+    const opp = {
+      id: activePvp.opponentId,
+      displayName: activePvp.opponentName,
+      tag: activePvp.opponentTag,
+      elo: activePvp.opponentElo,
+    };
+    const leftAt = Date.now();
+    const session: PersistedMatchSession = {
+      gameId: activeGame.id,
+      roomId: activePvp.roomId,
+      opponent: opp,
+      isDaily: activeMatchIsDaily,
+      rematchCount,
+      startedAt: matchStartRef.current,
+      isBot: Boolean(activePvp.isBot),
+      leftAt,
+    };
+    saveActiveMatchSession(profile.accountId, session);
+    setPendingLeave({ session, secondsLeft: 10 });
+    runWithViewTransition(() => {
+      setMatchEnd(null);
+      setActiveGame(null);
+      setActivePvp(null);
+    });
+  };
+
+  const handleReconnectPendingLeave = () => {
+    if (!pendingLeave) return;
+    const sess = pendingLeave.session;
+    const gameObj = GAMES.find((g) => g.id === sess.gameId);
+    if (!gameObj) return;
+    sound.rollSelect();
+    const cleanedSession: PersistedMatchSession = { ...sess, leftAt: undefined };
+    saveActiveMatchSession(profile.accountId, cleanedSession);
+    const pvpCtx = buildPvpContext({
+      roomId: sess.roomId,
+      gameId: gameObj.id,
+      myId: profile.accountId,
+      myName: profile.customization.displayName,
+      opponentId: sess.opponent.id,
+      opponentName: sess.opponent.displayName,
+      opponentTag: sess.opponent.tag,
+      opponentElo: sess.opponent.elo,
+      isBot: sess.isBot,
+    });
+    matchStartRef.current = sess.startedAt;
+    setPendingLeave(null);
+    runWithViewTransition(() => {
+      setMatchedOpponent(sess.opponent);
+      setActivePvp(pvpCtx);
+      setActiveMatchIsDaily(sess.isDaily);
+      setRematchCount(sess.rematchCount);
+      setActiveGame(gameObj);
+      setSessionKey((k) => k + 1);
+    });
+  };
+
+  const handleOpponentAbandoned = () => {
+    if (!activePvp) return;
+    handleGameFinish({
+      outcome: 'win',
+      reason: `${activePvp.opponentName} disconnected for 10 minutes — automatic victory!`,
+    });
   };
 
   const handleSelfCloudUpdated = (row: CloudProfileRow) => {
@@ -637,6 +869,7 @@ export const App: React.FC = () => {
 
   const handleBackToHub = () => {
     sound.click();
+    clearActiveMatchSession(profile.accountId);
     runWithViewTransition(() => {
       setMatchEnd(null);
       setActiveGame(null);
@@ -697,6 +930,7 @@ export const App: React.FC = () => {
           <GameShell
             game={activeGame}
             roomId={activePvp.roomId}
+            pvp={activePvp}
             profile={profile}
             activeDuel={activeDuel}
             matchedOpponent={matchedOpponent}
@@ -705,6 +939,7 @@ export const App: React.FC = () => {
             onOpenSettings={() => setSettingsOpen(true)}
             onForfeit={handleForfeit}
             onLeaveMatch={handleLeaveMidMatch}
+            onOpponentAbandoned={handleOpponentAbandoned}
             onExitToLobby={handleBackToHub}
           >
             <activeGame.Component
@@ -782,6 +1017,86 @@ export const App: React.FC = () => {
           onStartDuel={handleStartDuel}
           onClose={() => setActiveDuelInviteId(null)}
         />
+      )}
+
+      {/* Floating 10-Second Reconnect Grace Banner (after clicking Leave Match) */}
+      {!activeGame && pendingLeave && (
+        <div
+          style={{
+            position: 'fixed',
+            top: 20,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1350,
+            width: 'min(540px, calc(100vw - 24px))',
+            padding: '14px 18px',
+            borderRadius: 14,
+            background: '#16181F',
+            border: '2px solid #FACC15',
+            boxShadow: '0 16px 40px rgba(0, 0, 0, 0.65)',
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 14,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div>
+            <div style={{ fontSize: '0.72rem', fontWeight: 800, color: '#FACC15', letterSpacing: '0.06em', textTransform: 'uppercase' }}>
+              ⚠ Match In Progress · Reconnect Window
+            </div>
+            <div style={{ fontSize: '0.92rem', fontWeight: 800, color: '#F4F4F6', marginTop: 3 }}>
+              {GAMES.find((g) => g.id === pendingLeave.session.gameId)?.title || 'Match'} vs{' '}
+              {pendingLeave.session.opponent.displayName}
+            </div>
+            <div style={{ fontSize: '0.78rem', color: 'var(--ink-2)', marginTop: 2 }}>
+              Auto-forfeit (full ELO loss) in{' '}
+              <strong className="mono" style={{ color: '#FACC15' }}>
+                {pendingLeave.secondsLeft}s
+              </strong>
+            </div>
+          </div>
+          <button
+            type="button"
+            className="btn btn-primary btn-sm"
+            onClick={handleReconnectPendingLeave}
+          >
+            ⚡ Reconnect Now ({pendingLeave.secondsLeft}s)
+          </button>
+        </div>
+      )}
+
+      {/* Abandonment Notice Toast (if 10s grace window expired) */}
+      {!activeGame && abandonNotice && (
+        <div
+          style={{
+            position: 'fixed',
+            bottom: 20,
+            left: '50%',
+            transform: 'translateX(-50%)',
+            zIndex: 1300,
+            padding: '12px 18px',
+            borderRadius: 12,
+            background: '#1C1416',
+            border: '1.5px solid var(--danger)',
+            color: '#FCA5A5',
+            fontSize: '0.84rem',
+            fontWeight: 700,
+            display: 'flex',
+            alignItems: 'center',
+            gap: 12,
+            boxShadow: '0 12px 30px rgba(0, 0, 0, 0.5)',
+          }}
+        >
+          <span>{abandonNotice}</span>
+          <button
+            type="button"
+            className="btn btn-ghost btn-sm"
+            onClick={() => setAbandonNotice(null)}
+          >
+            Dismiss
+          </button>
+        </div>
       )}
 
       {/* Floating Incoming Duel Notification Banner */}

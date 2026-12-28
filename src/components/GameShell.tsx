@@ -9,6 +9,7 @@ import {
 } from '../core/ranking';
 import { GAME_QUICK_TIPS } from '../core/gameTips';
 import { supabase, type MatchmakingOpponent } from '../core/supabase';
+import { type PvpContext, useOpponentPresence } from '../core/pvp';
 import { WinterSnowfall } from './WinterSnowfall';
 import { sound } from '../core/sound';
 import type { ActiveDuelConfig } from './FriendsView';
@@ -35,6 +36,7 @@ const QUICK_EMOTES = [
 interface GameShellProps {
   game: GameModule;
   roomId: string;
+  pvp: PvpContext;
   profile: PlayerProfile;
   activeDuel: ActiveDuelConfig | null;
   matchedOpponent: MatchmakingOpponent | null;
@@ -43,6 +45,7 @@ interface GameShellProps {
   onOpenSettings: () => void;
   onForfeit: () => void;
   onLeaveMatch: () => void;
+  onOpponentAbandoned: () => void;
   onExitToLobby: () => void;
   children: React.ReactNode;
 }
@@ -50,6 +53,7 @@ interface GameShellProps {
 export const GameShell: React.FC<GameShellProps> = ({
   game,
   roomId,
+  pvp,
   profile,
   activeDuel,
   matchedOpponent,
@@ -58,9 +62,17 @@ export const GameShell: React.FC<GameShellProps> = ({
   onOpenSettings,
   onForfeit,
   onLeaveMatch,
+  onOpponentAbandoned,
   onExitToLobby,
   children,
 }) => {
+  const { opponentDisconnected, secondsLeft, reconnectedFlash } = useOpponentPresence(
+    pvp,
+    matchFinished,
+    onOpponentAbandoned
+  );
+  const discMin = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
+  const discSec = String(secondsLeft % 60).padStart(2, '0');
   const [confirmExit, setConfirmExit] = useState(false);
   const [showTip, setShowTip] = useState(true);
   const [emoteToast, setEmoteToast] = useState<{ sender: string; text: string; isMe: boolean } | null>(null);
@@ -341,9 +353,9 @@ export const GameShell: React.FC<GameShellProps> = ({
                     setConfirmExit(false);
                     onLeaveMatch();
                   }}
-                  title="Abandon match — counts as a full ELO loss"
+                  title="Leave to lobby — you have 10 seconds to reconnect before full ELO loss"
                 >
-                  Leave (Full Loss)
+                  Leave (10s Reconnect)
                 </button>
                 <button
                   type="button"
@@ -368,6 +380,54 @@ export const GameShell: React.FC<GameShellProps> = ({
       </header>
 
       <main className="game-stage" style={{ position: 'relative' }}>
+        {/* Live Opponent Disconnect Detection (Alt+F4 / Tab Close -> 10:00 Auto-Win) */}
+        {opponentDisconnected && !matchFinished && (
+          <div
+            style={{
+              maxWidth: 680,
+              margin: '0 auto 14px',
+              padding: '10px 16px',
+              borderRadius: 12,
+              background: 'rgba(245, 158, 11, 0.14)',
+              border: '1.5px solid rgba(245, 158, 11, 0.6)',
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 12,
+              flexWrap: 'wrap',
+              fontSize: '0.84rem',
+              fontWeight: 700,
+              color: '#FDE68A',
+            }}
+          >
+            <span>
+              ⚠ {pvp.opponentName} disconnected — waiting for reconnect...
+            </span>
+            <span className="mono" style={{ color: '#FACC15', fontSize: '0.9rem' }}>
+              Auto-Win in {discMin}:{discSec}
+            </span>
+          </div>
+        )}
+
+        {reconnectedFlash && !opponentDisconnected && !matchFinished && (
+          <div
+            style={{
+              maxWidth: 680,
+              margin: '0 auto 14px',
+              padding: '9px 16px',
+              borderRadius: 12,
+              background: 'rgba(52, 211, 153, 0.14)',
+              border: '1.5px solid rgba(52, 211, 153, 0.55)',
+              fontSize: '0.84rem',
+              fontWeight: 700,
+              color: '#6EE7B7',
+              textAlign: 'center',
+            }}
+          >
+            ✓ {pvp.opponentName} reconnected to the match!
+          </div>
+        )}
+
         {/* 4-Second Quick Rules Tip + Mini Diagram (always reopenable via ?) */}
         {showTip && tip && (
           <div
