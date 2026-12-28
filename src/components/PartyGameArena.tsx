@@ -11,6 +11,7 @@ import {
 import { supabase } from '../core/supabase';
 import { sound } from '../core/sound';
 import { WinterSnowfall } from './WinterSnowfall';
+import { MatchChatBox } from './MatchChatBox';
 import { ActiveColorRing, UnoFaceCard, type UnoCard, type UnoColor, type UnoValue } from '../games/uno/UnoGame';
 
 interface PartyGameArenaProps {
@@ -813,38 +814,173 @@ const BjPartyView: React.FC<{
   };
 
   const dealerEval = evalBjHand(state.dealerHand);
+  const dealerVisibleEval = state.dealerRevealed
+    ? dealerEval
+    : evalBjHand(state.dealerHand.slice(0, 1));
+  const centerStatusText =
+    state.phase === 'round_over'
+      ? state.banner
+      : isMyTurn
+      ? 'Your turn'
+      : `${players[state.turnIdx]?.displayName || 'Player'} is thinking...`;
 
   return (
-    <div className="game-surface" style={{ display: 'flex', flexDirection: 'column', gap: 18 }}>
-      <div className="game-status-bar">
-        <div className="status-pill">
+    <div
+      className="game-surface"
+      style={{
+        background: 'radial-gradient(circle at 50% 18%, #1A241E 0%, #101412 72%)',
+        border: '1px solid #25332A',
+        padding: '20px 24px 24px',
+        display: 'flex',
+        flexDirection: 'column',
+        gap: 18,
+      }}
+    >
+      {/* TOP (CENTER): Round Banner + Common Dealer Zone (Exact 1v1 Table UI) */}
+      <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10 }}>
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 12,
+            padding: '6px 16px',
+            borderRadius: 999,
+            background: 'rgba(10, 10, 12, 0.72)',
+            border: '1px solid var(--border-strong)',
+            fontSize: '0.82rem',
+            fontWeight: 700,
+          }}
+        >
+          <span style={{ color: 'var(--accent)' }}>HAND #{state.round}</span>
+          <span style={{ color: 'var(--ink-3)' }}>·</span>
+          <span style={{ color: 'var(--ink-2)' }}>Best of 5 (First to 3)</span>
+          <span style={{ color: 'var(--ink-3)' }}>·</span>
+          <span style={{ color: 'var(--success)' }}>{players.length} Seats</span>
+        </div>
+
+        {/* Common Dealer Zone */}
+        <div
+          style={{
+            padding: '12px 24px',
+            borderRadius: 14,
+            background: 'rgba(15, 19, 17, 0.78)',
+            border: '1px solid #28362D',
+            textAlign: 'center',
+            minWidth: 280,
+          }}
+        >
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10, marginBottom: 8 }}>
+            <span style={{ fontSize: '0.74rem', fontWeight: 800, letterSpacing: '0.08em', color: 'var(--ink-3)', textTransform: 'uppercase' }}>
+              COMMON DEALER · HITS SOFT 17
+            </span>
+            <span
+              className="mono"
+              style={{
+                padding: '2px 8px',
+                borderRadius: 999,
+                fontSize: '0.78rem',
+                fontWeight: 800,
+                background: state.dealerRevealed && dealerEval.total > 21 ? 'rgba(248,113,113,0.18)' : 'var(--surface-subtle)',
+                color: state.dealerRevealed && dealerEval.total > 21 ? 'var(--danger)' : 'var(--ink)',
+                border: '1px solid var(--border)',
+              }}
+            >
+              {state.dealerRevealed
+                ? dealerEval.total > 21
+                  ? `BUST (${dealerEval.total})`
+                  : dealerEval.label
+                : `${dealerVisibleEval.total} + ?`}
+            </span>
+          </div>
+          <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', paddingLeft: state.dealerHand.length > 1 ? 18 : 0 }}>
+            {state.dealerHand.map((card, i) => (
+              <div key={`${card.id}-${i}`} style={{ marginLeft: i === 0 ? 0 : -22, zIndex: i + 1 }}>
+                <CardView card={card} hidden={!state.dealerRevealed && i === 1} />
+              </div>
+            ))}
+          </div>
+        </div>
+      </div>
+
+      {/* CENTER: Deck + Short Live Status + Next Hand Button */}
+      <div
+        style={{
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          gap: 16,
+          flexWrap: 'wrap',
+        }}
+      >
+        <div
+          style={{
+            display: 'inline-flex',
+            alignItems: 'center',
+            gap: 10,
+            padding: '6px 12px',
+            borderRadius: 10,
+            background: 'rgba(15, 19, 17, 0.75)',
+            border: '1px solid var(--border)',
+          }}
+        >
+          <div
+            style={{
+              width: 28,
+              height: 38,
+              borderRadius: 5,
+              background: 'linear-gradient(135deg, #27272A, #18181B)',
+              border: '1.5px solid #D4AF6A',
+              display: 'grid',
+              placeItems: 'center',
+              fontSize: '0.7rem',
+              color: '#D4AF6A',
+            }}
+          >
+            ✦
+          </div>
+          <div className="mono" style={{ fontSize: '0.76rem', color: 'var(--ink-3)' }}>
+            Deck · {state.deck.length}
+          </div>
+        </div>
+
+        <div
+          className="status-pill"
+          style={{
+            borderColor:
+              state.phase === 'round_over'
+                ? 'var(--accent)'
+                : isMyTurn
+                ? 'rgba(52, 211, 153, 0.5)'
+                : undefined,
+          }}
+        >
           <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
-          <span>{state.banner}</span>
+          <span style={{ fontWeight: 700 }}>{centerStatusText}</span>
         </div>
-        <span className="elo-pill mono">Round {state.round} · First to 3</span>
+
+        {state.phase === 'round_over' && !finished && (
+          isHost ? (
+            <button type="button" className="btn btn-primary btn-sm" onClick={handleNextRound}>
+              Deal Hand #{state.round + 1} →
+            </button>
+          ) : (
+            <span style={{ fontSize: '0.8rem', color: 'var(--ink-3)' }}>
+              Waiting for Host...
+            </span>
+          )
+        )}
       </div>
 
-      {/* COMMON DEALER ZONE */}
-      <div style={{ textAlign: 'center', padding: '14px 12px', borderRadius: 14, background: '#11141B', border: '1px solid var(--border)' }}>
-        <div style={{ fontSize: '0.74rem', fontWeight: 800, color: 'var(--ink-3)', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 8 }}>
-          Common Dealer (Hits Soft 17) ·{' '}
-          <strong className="mono" style={{ color: '#FACC15' }}>
-            {state.dealerRevealed ? (dealerEval.total > 21 ? 'BUST' : dealerEval.label) : '?'}
-          </strong>
-        </div>
-        <div style={{ display: 'flex', justifyContent: 'center', gap: 8, flexWrap: 'wrap' }}>
-          {state.dealerHand.map((card, i) => (
-            <CardView key={`${card.id}-${i}`} card={card} hidden={!state.dealerRevealed && i === 1} />
-          ))}
-        </div>
-      </div>
-
-      {/* 2 TO 4 PLAYER SEATS */}
+      {/* BOTTOM: 2 to 4 Seats Around the Table (Exact 1v1 Seat Card Design) */}
       <div
         style={{
           display: 'grid',
-          gridTemplateColumns: `repeat(${Math.min(2, players.length)}, minmax(0, 1fr))`,
-          gap: 14,
+          gridTemplateColumns:
+            players.length <= 2
+              ? 'repeat(2, minmax(0, 1fr))'
+              : 'repeat(auto-fit, minmax(230px, 1fr))',
+          gap: 18,
+          alignItems: 'stretch',
         }}
       >
         {players.map((p, idx) => {
@@ -853,87 +989,140 @@ const BjPartyView: React.FC<{
           const ev = evalBjHand(seat.hand);
           const isActive = state.phase === 'player_turns' && state.turnIdx === idx && !finished;
           const isMe = idx === myIdx;
+          const seatScore = state.scores[idx] || 0;
           return (
             <div
               key={p.id}
               style={{
-                padding: 14,
-                borderRadius: 14,
-                background: isActive ? 'rgba(198, 241, 53, 0.08)' : 'var(--surface-subtle)',
-                border: isActive ? '1.5px solid var(--accent)' : '1px solid var(--border)',
+                padding: '16px 18px',
+                borderRadius: 16,
+                background: isActive ? 'rgba(198, 241, 53, 0.06)' : 'rgba(15, 19, 17, 0.78)',
+                border: isActive ? '1.5px solid var(--accent)' : '1px solid #28362D',
                 display: 'flex',
                 flexDirection: 'column',
-                gap: 10,
+                justifyContent: 'space-between',
+                gap: 12,
               }}
             >
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
-                <div>
-                  <strong style={{ fontSize: '0.92rem' }}>
-                    {p.displayName} {isMe ? '(You)' : ''}
-                  </strong>
-                  {seat.doubledThisRound && (
-                    <span className="tier-chip" style={{ marginLeft: 6, background: 'rgba(250,204,21,0.18)', color: '#FACC15' }}>
-                      2x
-                    </span>
-                  )}
+              {/* Seat Header: Avatar + Name + Pips + Total */}
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 9 }}>
+                  <div
+                    className="avatar-badge sm"
+                    style={{
+                      background: '#23232B',
+                      border: isMe ? '1.5px solid var(--accent)' : '1px solid var(--border-strong)',
+                      color: '#F4F4F6',
+                    }}
+                  >
+                    {p.displayName.slice(0, 2).toUpperCase()}
+                  </div>
+                  <div>
+                    <div style={{ fontWeight: 800, fontSize: '0.92rem', display: 'flex', alignItems: 'center', gap: 5 }}>
+                      <span>{p.displayName}</span>
+                      {isMe && <span style={{ color: 'var(--ink-3)', fontSize: '0.74rem' }}>(You)</span>}
+                      {seat.doubledThisRound && (
+                        <span className="tier-chip" style={{ background: 'rgba(234, 179, 8, 0.22)', color: '#FDE047', fontWeight: 800 }}>
+                          2x
+                        </span>
+                      )}
+                    </div>
+                    <div style={{ display: 'flex', gap: 5, marginTop: 4 }}>
+                      {[0, 1, 2].map((pip) => (
+                        <span
+                          key={pip}
+                          style={{
+                            width: 9,
+                            height: 9,
+                            borderRadius: '50%',
+                            background: pip < seatScore ? (isMe ? '#C6F135' : '#60A5FA') : 'rgba(255,255,255,0.14)',
+                            border: '1px solid rgba(255,255,255,0.2)',
+                            display: 'inline-block',
+                          }}
+                        />
+                      ))}
+                    </div>
+                  </div>
                 </div>
-                <span className="mono" style={{ fontSize: '0.8rem', fontWeight: 800, color: 'var(--accent)' }}>
-                  {state.scores[idx] || 0} / 3
-                </span>
+
+                <div style={{ textAlign: 'right' }}>
+                  <div
+                    className="mono"
+                    style={{
+                      fontSize: '1.1rem',
+                      fontWeight: 900,
+                      color: seat.status === 'bust' ? 'var(--danger)' : isMe ? 'var(--accent)' : '#F4F4F6',
+                    }}
+                  >
+                    {seat.status === 'bust' ? 'BUST' : ev.label}
+                  </div>
+                  <div style={{ fontSize: '0.7rem', color: isActive ? 'var(--accent)' : 'var(--ink-3)', fontWeight: 700 }}>
+                    {seat.status === 'bust'
+                      ? `(${ev.total})`
+                      : seat.status === 'stood'
+                      ? 'Stood'
+                      : isActive
+                      ? 'Thinking...'
+                      : 'Waiting'}
+                  </div>
+                </div>
               </div>
 
-              <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+              {/* Overlapped Cards (~32% overlap, identical to 1v1) */}
+              <div
+                style={{
+                  display: 'flex',
+                  justifyContent: 'center',
+                  alignItems: 'center',
+                  minHeight: 98,
+                  paddingLeft: seat.hand.length > 1 ? 22 : 0,
+                }}
+              >
                 {seat.hand.map((card, ci) => (
-                  <CardView key={`${card.id}-${ci}`} card={card} />
+                  <div key={`${card.id}-${ci}`} style={{ marginLeft: ci === 0 ? 0 : -24, zIndex: ci + 1 }}>
+                    <CardView card={card} />
+                  </div>
                 ))}
               </div>
 
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', fontSize: '0.8rem' }}>
-                <span className="mono" style={{ fontWeight: 800, color: seat.status === 'bust' ? 'var(--danger)' : '#F4F4F6' }}>
-                  Total: {seat.status === 'bust' ? `BUST (${ev.total})` : ev.label}
-                </span>
-                <span style={{ color: isActive ? 'var(--accent)' : 'var(--ink-3)', fontWeight: 700 }}>
-                  {seat.status === 'bust' ? 'BUST' : seat.status === 'stood' ? 'STOOD' : isActive ? 'Acting...' : 'Waiting'}
-                </span>
-              </div>
-
-              {isMe && isActive && (
-                <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
-                  <button type="button" className="btn btn-primary btn-sm" onClick={() => handleAction('hit')}>
+              {/* Action Buttons under YOUR seat */}
+              {isMe ? (
+                <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap' }}>
+                  <button
+                    type="button"
+                    className="btn btn-primary btn-sm"
+                    disabled={!isActive}
+                    onClick={() => handleAction('hit')}
+                  >
                     HIT
                   </button>
-                  <button type="button" className="btn btn-secondary btn-sm" onClick={() => handleAction('stand')}>
+                  <button
+                    type="button"
+                    className="btn btn-secondary btn-sm"
+                    disabled={!isActive}
+                    onClick={() => handleAction('stand')}
+                  >
                     STAND
                   </button>
                   <button
                     type="button"
                     className="btn btn-secondary btn-sm"
-                    disabled={seat.doubleUsedInMatch || seat.hand.length !== 2}
+                    disabled={!isActive || seat.doubleUsedInMatch || seat.hand.length !== 2}
                     onClick={() => handleAction('double')}
                     title="Double once per match for +2 round points"
                   >
                     DOUBLE 2x
                   </button>
                 </div>
+              ) : (
+                <div style={{ height: 32, display: 'grid', placeItems: 'center', fontSize: '0.76rem', color: 'var(--ink-3)' }}>
+                  {isActive ? `${p.displayName} is acting...` : seat.status === 'stood' ? 'Locked in' : seat.status === 'bust' ? 'Busted' : 'In queue'}
+                </div>
               )}
             </div>
           );
         })}
       </div>
-
-      {state.phase === 'round_over' && !finished && (
-        <div style={{ textAlign: 'center' }}>
-          {isHost ? (
-            <button type="button" className="btn btn-primary" onClick={handleNextRound}>
-              Deal Round {state.round + 1} →
-            </button>
-          ) : (
-            <div style={{ fontSize: '0.84rem', color: 'var(--ink-3)' }}>
-              Waiting for Host to deal Round {state.round + 1}...
-            </div>
-          )}
-        </div>
-      )}
     </div>
   );
 };
@@ -1072,6 +1261,12 @@ export const PartyGameArena: React.FC<PartyGameArenaProps> = ({
             onCommit={(next, fin) => void commit(next, fin)}
           />
         )}
+
+        <MatchChatBox
+          roomId={`party-${initialLobby.id}`}
+          myId={profile.accountId}
+          myName={profile.customization.displayName}
+        />
       </main>
 
       {finishInfo && (

@@ -1,5 +1,5 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { Flag, HelpCircle, Home, Settings, Smile, Swords, Timer, Volume2, VolumeX, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Flag, HelpCircle, Home, Settings, Swords, Timer, Volume2, VolumeX, X } from 'lucide-react';
 import type { GameModule } from '../core/types';
 import {
   getFrameById,
@@ -8,9 +8,10 @@ import {
   type PlayerProfile,
 } from '../core/ranking';
 import { GAME_QUICK_TIPS } from '../core/gameTips';
-import { supabase, type MatchmakingOpponent } from '../core/supabase';
+import { type MatchmakingOpponent } from '../core/supabase';
 import { type PvpContext, useOpponentPresence } from '../core/pvp';
 import { WinterSnowfall } from './WinterSnowfall';
+import { MatchChatBox } from './MatchChatBox';
 import { sound } from '../core/sound';
 import type { ActiveDuelConfig } from './FriendsView';
 
@@ -21,17 +22,6 @@ const ARENA_QUOTES = [
   'Play the board, not the ego.',
   'One clean move can flip an entire match.',
 ];
-
-const QUICK_EMOTES = [
-  'gg',
-  'lucky',
-  'oops',
-  'rematch',
-  'skill issue',
-  'bomboclat lucky',
-  'ballright',
-  'gooor aim',
-] as const;
 
 interface GameShellProps {
   game: GameModule;
@@ -75,10 +65,6 @@ export const GameShell: React.FC<GameShellProps> = ({
   const discSec = String(secondsLeft % 60).padStart(2, '0');
   const [confirmExit, setConfirmExit] = useState(false);
   const [showTip, setShowTip] = useState(true);
-  const [emoteToast, setEmoteToast] = useState<{ sender: string; text: string; isMe: boolean } | null>(null);
-  const [emoteCooldown, setEmoteCooldown] = useState(false);
-  const emoteChannelRef = useRef<ReturnType<NonNullable<typeof supabase>['channel']> | null>(null);
-  const emoteTimerRef = useRef<number | null>(null);
   const [turnCountdown, setTurnCountdown] = useState<number>(profile.turnTimerSec);
   const tier = getRankTier(profile.elo);
   const frame = getFrameById(profile.customization.frameId);
@@ -96,48 +82,6 @@ export const GameShell: React.FC<GameShellProps> = ({
     const t = window.setTimeout(() => setShowTip(false), 4000);
     return () => window.clearTimeout(t);
   }, [game.id, roomId]);
-
-  // Live Quick Emotes Realtime channel (no free-text chat)
-  useEffect(() => {
-    if (!supabase || !roomId) return;
-    const ch = supabase
-      .channel(`emotes:${roomId}`, { config: { broadcast: { self: false } } })
-      .on('broadcast', { event: 'emote' }, ({ payload }) => {
-        if (!payload) return;
-        const { sender, text } = payload as { sender: string; text: string };
-        sound.click();
-        setEmoteToast({ sender, text, isMe: false });
-        if (emoteTimerRef.current) window.clearTimeout(emoteTimerRef.current);
-        emoteTimerRef.current = window.setTimeout(() => setEmoteToast(null), 2800);
-      })
-      .subscribe();
-    emoteChannelRef.current = ch;
-    return () => {
-      if (emoteTimerRef.current) window.clearTimeout(emoteTimerRef.current);
-      if (supabase && emoteChannelRef.current) {
-        void supabase.removeChannel(emoteChannelRef.current);
-      }
-      emoteChannelRef.current = null;
-    };
-  }, [roomId]);
-
-  const handleSendEmote = (text: string) => {
-    if (emoteCooldown) return;
-    sound.click();
-    setEmoteCooldown(true);
-    window.setTimeout(() => setEmoteCooldown(false), 2000);
-    const sender = profile.customization.displayName.trim() || 'Player';
-    setEmoteToast({ sender, text, isMe: true });
-    if (emoteTimerRef.current) window.clearTimeout(emoteTimerRef.current);
-    emoteTimerRef.current = window.setTimeout(() => setEmoteToast(null), 2600);
-    if (emoteChannelRef.current) {
-      void emoteChannelRef.current.send({
-        type: 'broadcast',
-        event: 'emote',
-        payload: { sender, text },
-      });
-    }
-  };
 
   // Esc key toggles shell Surrender/Lobby menu
   useEffect(() => {
@@ -463,78 +407,14 @@ export const GameShell: React.FC<GameShellProps> = ({
           </div>
         )}
 
-        {/* Live Quick Emote Toast */}
-        {emoteToast && (
-          <div
-            style={{
-              position: 'fixed',
-              bottom: 76,
-              right: 22,
-              zIndex: 900,
-              padding: '10px 16px',
-              borderRadius: 12,
-              background: emoteToast.isMe ? 'var(--surface)' : 'rgba(198, 241, 53, 0.14)',
-              border: emoteToast.isMe ? '1px solid var(--border-strong)' : '1.5px solid var(--accent)',
-              boxShadow: '0 10px 26px rgba(0,0,0,0.45)',
-              fontSize: '0.88rem',
-              fontWeight: 700,
-            }}
-          >
-            <span style={{ color: emoteToast.isMe ? 'var(--ink-3)' : 'var(--accent)', marginRight: 6 }}>
-              {emoteToast.sender}:
-            </span>
-            <span>&ldquo;{emoteToast.text}&rdquo;</span>
-          </div>
-        )}
-
         {children}
 
-        {/* Quick Emotes Bar (Zero free-text chat) */}
-        <div
-          style={{
-            maxWidth: 820,
-            margin: '16px auto 0',
-            padding: '8px 12px',
-            borderRadius: 12,
-            background: 'var(--surface)',
-            border: '1px solid var(--border)',
-            display: 'flex',
-            alignItems: 'center',
-            gap: 6,
-            flexWrap: 'wrap',
-            justifyContent: 'center',
-          }}
-        >
-          <span
-            style={{
-              display: 'inline-flex',
-              alignItems: 'center',
-              gap: 5,
-              fontSize: '0.74rem',
-              color: 'var(--ink-3)',
-              fontWeight: 700,
-              marginRight: 4,
-            }}
-          >
-            <Smile size={14} /> Quick Emotes:
-          </span>
-          {QUICK_EMOTES.map((em) => (
-            <button
-              key={em}
-              type="button"
-              disabled={emoteCooldown}
-              onClick={() => handleSendEmote(em)}
-              className="btn btn-secondary btn-sm"
-              style={{
-                padding: '4px 10px',
-                fontSize: '0.76rem',
-                borderRadius: 999,
-              }}
-            >
-              {em}
-            </button>
-          ))}
-        </div>
+        {/* Quick Emotes + Live In-Match Chat */}
+        <MatchChatBox
+          roomId={roomId}
+          myId={profile.accountId}
+          myName={profile.customization.displayName}
+        />
       </main>
     </div>
   );
