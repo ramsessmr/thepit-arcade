@@ -47,7 +47,6 @@ const PACK_SECTIONS = [
 export const SupportModal: React.FC<SupportModalProps> = ({
   profile,
   onClose,
-  onPurchaseSupporterPack,
   onRedeemCode,
 }) => {
   const [showCodeBox, setShowCodeBox] = useState(false);
@@ -148,8 +147,11 @@ export const SupportModal: React.FC<SupportModalProps> = ({
                 className="btn btn-primary"
                 style={{ flex: 1 }}
                 onClick={() => {
-                  sound.win();
-                  onPurchaseSupporterPack();
+                  sound.click();
+                  setFeedback({
+                    ok: false,
+                    message: 'This purchase option is not available yet.',
+                  });
                 }}
               >
                 <Heart size={15} /> Support ThePit — €6.99
@@ -195,7 +197,7 @@ export const SupportModal: React.FC<SupportModalProps> = ({
             )}
 
             <div style={{ fontSize: '0.74rem', color: 'var(--ink-3)', textAlign: 'center' }}>
-              Local demo checkout · Zero gameplay advantage · Unlocks instantly on your active profile
+              100% cosmetic · Zero gameplay advantage · Direct checkout coming soon
             </div>
           </div>
         )}
