@@ -233,13 +233,27 @@ export const FriendsView: React.FC<FriendsViewProps> = ({
               Share your tag with friends so they can send you a friend request.
             </div>
           </div>
-          <div style={{ display: 'flex', gap: 8 }}>
+          <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
             <button type="button" className="btn btn-secondary btn-sm" onClick={handleCopyTag}>
               {copiedTag ? <Check size={14} /> : <Copy size={14} />}
               {copiedTag ? 'Copied!' : 'Copy Tag'}
             </button>
             <button type="button" className="btn btn-secondary btn-sm" onClick={() => void refreshFriends()} disabled={loading}>
               <RefreshCw size={13} /> {loading ? 'Refreshing...' : 'Refresh'}
+            </button>
+            <button
+              type="button"
+              className="btn btn-primary btn-sm"
+              disabled={sendingDuel}
+              onClick={async () => {
+                sound.rollSelect();
+                setSendingDuel(true);
+                const lobby = await createPartyLobby(profile, 'uno', []);
+                setSendingDuel(false);
+                if (lobby) onOpenPartyLobby(lobby.id);
+              }}
+            >
+              <Users size={14} /> Create Party (2–4P)
             </button>
           </div>
         </div>
