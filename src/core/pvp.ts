@@ -70,6 +70,19 @@ export async function reportPvpForfeit(pvp: PvpContext, reason: string): Promise
     })
     .eq('room_id', pvp.roomId)
     .eq('status', 'active');
+
+  // Also broadcast immediate finish so opponent's screen ends instantaneously
+  const ch = supabase.channel(`pvp:${pvp.roomId}`);
+  await ch.send({
+    type: 'broadcast',
+    event: 'state',
+    payload: {
+      status: 'finished',
+      winner_id: pvp.opponentId,
+      finish_reason: reason,
+    },
+  });
+  void supabase.removeChannel(ch);
 }
 
 export async function reportPvpOpponentAbandoned(pvp: PvpContext, reason: string): Promise<void> {
@@ -146,7 +159,7 @@ export async function checkLiveMatchStatus(
   };
 }
 
-const DISCONNECT_AUTO_WIN_SEC = 15; // 15 seconds
+const DISCONNECT_AUTO_WIN_SEC = 10; // 10 seconds (synced with Leave reconnect window)
 
 /**
  * Monitors opponent presence inside a live 1v1 match (detects Alt+F4 / tab close / network drop).
@@ -273,7 +286,7 @@ export function useOpponentPresence(
       setSecondsLeft(rem);
       if (rem <= 0 && !abandonedFiredRef.current) {
         abandonedFiredRef.current = true;
-        const reason = `${pvp.opponentName} disconnected for 15 seconds — automatic victory!`;
+        const reason = `${pvp.opponentName} disconnected for 10 seconds — automatic victory!`;
         void reportPvpOpponentAbandoned(pvp, reason);
         onAbandonedRef.current();
       }

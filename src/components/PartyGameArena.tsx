@@ -1419,7 +1419,7 @@ export const PartyGameArena: React.FC<PartyGameArenaProps> = ({
   const myIdx = Math.max(0, players.findIndex((p) => p.id === profile.accountId));
 
   // Live Party Presence & 15-Second Disconnect Detector (Alt+F4 / Tab Close)
-  const PARTY_DISC_SEC = 15;
+  const PARTY_DISC_SEC = 10;
   const [disconnectedMap, setDisconnectedMap] = useState<Record<string, number>>({});
   const [nowTick, setNowTick] = useState(() => Date.now());
   const seenIdsRef = useRef<Set<string>>(new Set([profile.accountId]));
@@ -1523,7 +1523,7 @@ export const PartyGameArena: React.FC<PartyGameArenaProps> = ({
             state,
             {
               winnerId: winner?.id ?? null,
-              reason: `${droppedPlayer.displayName} disconnected (15s) — ${winner?.displayName || 'Remaining player'} wins!`,
+              reason: `${droppedPlayer.displayName} disconnected (10s) — ${winner?.displayName || 'Remaining player'} wins!`,
             },
             remainingPlayers.length > 0 ? remainingPlayers : players
           );
