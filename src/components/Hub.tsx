@@ -54,6 +54,7 @@ import {
   getTodayDateKey,
 } from '../core/daily';
 import { DailyCalendarModal } from './DailyCalendarModal';
+import { MatchFoundCard } from './MatchFoundCard';
 import { sound } from '../core/sound';
 
 type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile' | 'dev';
@@ -259,7 +260,7 @@ export const Hub: React.FC<HubProps> = ({
         setMmIsDaily(false);
         setSpinning(false);
         onMatchReady(target, opp, finalRoomId, isDaily);
-      }, isDaily ? 1350 : 1200);
+      }, isDaily ? 1600 : 2400);
     };
 
     // 1-second elapsed timer (waits for a real player — zero AI bots)
@@ -988,61 +989,17 @@ export const Hub: React.FC<HubProps> = ({
           )}
         </>
       )}
-      {mmPhase === 'found' && mmOpponent && !mmIsDaily && (() => {
-        const oppTier = getRankTier(mmOpponent.elo);
-        return (
-          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Match Found">
-            <div
-              className="modal-card"
-              style={{
-                maxWidth: 400,
-                textAlign: 'center',
-                padding: 28,
-                borderColor: 'var(--accent)',
-                boxShadow: '0 0 40px rgba(198, 241, 53, 0.22)',
-              }}
-            >
-              <div
-                style={{
-                  fontSize: '0.74rem',
-                  fontWeight: 800,
-                  letterSpacing: '0.1em',
-                  color: 'var(--accent)',
-                  textTransform: 'uppercase',
-                  marginBottom: 10,
-                }}
-              >
-                ⚔️ MATCH FOUND
-              </div>
-              <div
-                style={{
-                  fontFamily: 'var(--font-display)',
-                  fontSize: '1.65rem',
-                  fontWeight: 800,
-                  marginBottom: 4,
-                }}
-              >
-                {mmOpponent.displayName}
-              </div>
-              <div className="mono" style={{ fontSize: '0.92rem', color: 'var(--accent)', fontWeight: 700, marginBottom: 10 }}>
-                {mmOpponent.tag}
-              </div>
-              <div className="mono" style={{ fontSize: '0.9rem', color: 'var(--ink-2)', marginBottom: 12 }}>
-                <span
-                  className={oppTier.isTopFlame ? 'rank-top-flame' : undefined}
-                  style={{ color: oppTier.isTopFlame ? undefined : oppTier.color, fontWeight: 700 }}
-                >
-                  {oppTier.isTopFlame ? '🔥 TOP' : oppTier.name}
-                </span>{' '}
-                · {mmOpponent.elo} ELO
-              </div>
-              <div style={{ fontSize: '0.8rem', color: 'var(--ink-3)' }}>
-                Entering 5s Blind Ban phase...
-              </div>
-            </div>
-          </div>
-        );
-      })()}
+      {mmPhase === 'found' && mmOpponent && (
+        <MatchFoundCard
+          profile={profile}
+          opponent={mmOpponent}
+          subtitle={
+            mmIsDaily && mmResolvedGame
+              ? `Launching Daily Play: ${mmResolvedGame.title}...`
+              : 'Entering 5s Blind Ban phase...'
+          }
+        />
+      )}
 
       {calendarOpen && (
         <DailyCalendarModal

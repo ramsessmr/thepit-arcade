@@ -1,13 +1,14 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Radar, Users, X } from 'lucide-react';
+import { Radar, X } from 'lucide-react';
 import type { GameModule } from '../core/types';
-import { getRankTier, type PlayerProfile } from '../core/ranking';
+import type { PlayerProfile } from '../core/ranking';
 import {
   cancelMatchmakingQueue,
   joinMatchmakingQueue,
   type MatchmakingOpponent,
   pollMatchmakingQueue,
 } from '../core/supabase';
+import { MatchFoundCard } from './MatchFoundCard';
 import { sound } from '../core/sound';
 
 interface MatchmakingModalProps {
@@ -45,7 +46,7 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
       sound.rollSelect();
       launchTimer = window.setTimeout(() => {
         if (!cancelled) onMatched(opp, roomId || `pit-${Date.now()}`);
-      }, 1100);
+      }, 2400);
     };
 
     (async () => {
@@ -95,7 +96,15 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
     onCancel();
   };
 
-  const oppTier = foundOpponent ? getRankTier(foundOpponent.elo) : null;
+  if (phase === 'found' && foundOpponent) {
+    return (
+      <MatchFoundCard
+        profile={profile}
+        opponent={foundOpponent}
+        subtitle={game ? `Entering live 1v1 ${game.title}...` : 'Entering 5s Blind Ban phase...'}
+      />
+    );
+  }
 
   return (
     <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="1v1 Matchmaking">
@@ -180,45 +189,6 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
             >
               Cancel Search
             </button>
-          </>
-        )}
-
-        {phase === 'found' && foundOpponent && oppTier && (
-          <>
-            <div
-              style={{
-                width: 68,
-                height: 68,
-                margin: '4px auto 14px',
-                borderRadius: '50%',
-                background: 'rgba(52, 211, 153, 0.16)',
-                border: '1.5px solid var(--success)',
-                display: 'grid',
-                placeItems: 'center',
-                color: 'var(--success)',
-              }}
-            >
-              <Users size={30} />
-            </div>
-            <h3 style={{ margin: '0 0 6px', fontFamily: 'var(--font-display)', fontSize: '1.3rem', color: 'var(--success)' }}>
-              Opponent Found!
-            </h3>
-            <div style={{ fontSize: '1.05rem', fontWeight: 700, marginBottom: 4 }}>
-              {foundOpponent.displayName}{' '}
-              <span className="mono" style={{ color: 'var(--accent)', fontSize: '0.9rem' }}>
-                {foundOpponent.tag}
-              </span>
-            </div>
-            <div className="mono" style={{ fontSize: '0.86rem', color: 'var(--ink-2)', marginBottom: 6 }}>
-              <span
-                className={oppTier.isTopFlame ? 'rank-top-flame' : undefined}
-                style={{ color: oppTier.isTopFlame ? undefined : oppTier.color, fontWeight: 700 }}
-              >
-                {oppTier.isTopFlame ? '🔥 TOP' : oppTier.name}
-              </span>{' '}
-              · {foundOpponent.elo} ELO
-            </div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)' }}>Entering live 1v1 arena...</div>
           </>
         )}
       </div>
