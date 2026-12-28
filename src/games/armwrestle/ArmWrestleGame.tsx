@@ -6,7 +6,7 @@ import { bgTicker } from '../../core/bgTimer';
 import { sound } from '../../core/sound';
 
 const TARGET_POINTS = 50;
-const TARGET_ROUNDS = 2; // Best of 3
+const TARGET_ROUNDS = 3; // Best of 5 (First to 3)
 const START_COUNTDOWN_SEC = 4;
 const MEDIUM_HALF_DEG = 23; // 46 deg medium arc (+5 pts)
 const SMALL_HALF_DEG = 7; // 14 deg inner bullseye arc (+12 pts)
@@ -528,20 +528,138 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         background: 'radial-gradient(circle at 50% 30%, #191B22 0%, #0D0E13 78%)',
       }}
     >
-      {/* TOP STATUS BAR */}
-      <div className="game-status-bar">
+      {/* CHAMPIONSHIP VERSUS SCOREBOARD (Best of 5 · First to 3) */}
+      <div
+        style={{
+          maxWidth: 640,
+          width: '100%',
+          margin: '0 auto',
+          padding: '12px 18px',
+          borderRadius: 16,
+          background: 'linear-gradient(180deg, rgba(24, 27, 36, 0.96) 0%, rgba(14, 16, 22, 0.98) 100%)',
+          border: '1px solid rgba(255, 255, 255, 0.1)',
+          boxShadow: '0 10px 28px rgba(0, 0, 0, 0.45)',
+          display: 'grid',
+          gridTemplateColumns: '1fr auto 1fr',
+          alignItems: 'center',
+          gap: 14,
+        }}
+      >
+        {/* Left Player (YOU) */}
+        <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+          <div
+            className="avatar-badge sm"
+            style={{
+              background: '#1B2014',
+              border: '1.5px solid #C8FF2E',
+              color: '#C8FF2E',
+              fontWeight: 900,
+              flexShrink: 0,
+            }}
+          >
+            {pvp.myName.slice(0, 2).toUpperCase()}
+          </div>
+          <div style={{ minWidth: 0 }}>
+            <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#F4F4F6', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {pvp.myName}
+            </div>
+            <div style={{ display: 'flex', gap: 5, marginTop: 5 }}>
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  style={{
+                    width: 18,
+                    height: 6,
+                    borderRadius: 999,
+                    background: i < myWins ? '#C8FF2E' : 'rgba(255, 255, 255, 0.12)',
+                    boxShadow: i < myWins ? '0 0 10px rgba(200, 255, 46, 0.75)' : 'none',
+                    transition: 'all 0.25s ease',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+        </div>
+
+        {/* Center Versus Score Plate */}
+        <div style={{ textAlign: 'center', padding: '0 6px' }}>
+          <div
+            className="mono"
+            style={{
+              display: 'inline-flex',
+              alignItems: 'center',
+              gap: 10,
+              fontSize: '1.75rem',
+              fontWeight: 900,
+              lineHeight: 1,
+              letterSpacing: '-0.02em',
+            }}
+          >
+            <span style={{ color: '#C8FF2E', textShadow: '0 0 14px rgba(200,255,46,0.4)' }}>{myWins}</span>
+            <span style={{ color: 'rgba(255,255,255,0.28)', fontSize: '1.1rem' }}>–</span>
+            <span style={{ color: '#FF5C70', textShadow: '0 0 14px rgba(255,92,112,0.4)' }}>{oppWins}</span>
+          </div>
+          <div
+            className="mono"
+            style={{
+              marginTop: 5,
+              fontSize: '0.66rem',
+              fontWeight: 800,
+              letterSpacing: '0.1em',
+              color: 'var(--ink-3)',
+              textTransform: 'uppercase',
+            }}
+          >
+            ROUND {state.round} · BEST OF 5
+          </div>
+        </div>
+
+        {/* Right Player (OPPONENT) */}
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'flex-end', gap: 10, minWidth: 0 }}>
+          <div style={{ minWidth: 0, textAlign: 'right' }}>
+            <div style={{ fontWeight: 800, fontSize: '0.92rem', color: '#F4F4F6', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+              {pvp.opponentName}
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 5, marginTop: 5 }}>
+              {[0, 1, 2].map((i) => (
+                <span
+                  key={i}
+                  style={{
+                    width: 18,
+                    height: 6,
+                    borderRadius: 999,
+                    background: i < oppWins ? '#FF5C70' : 'rgba(255, 255, 255, 0.12)',
+                    boxShadow: i < oppWins ? '0 0 10px rgba(255, 92, 112, 0.75)' : 'none',
+                    transition: 'all 0.25s ease',
+                  }}
+                />
+              ))}
+            </div>
+          </div>
+          <div
+            className="avatar-badge sm"
+            style={{
+              background: '#241519',
+              border: '1.5px solid #FF5C70',
+              color: '#FF5C70',
+              fontWeight: 900,
+              flexShrink: 0,
+            }}
+          >
+            {pvp.opponentName.slice(0, 2).toUpperCase()}
+          </div>
+        </div>
+      </div>
+
+      {/* COMPACT LIVE EVENT BAR */}
+      <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10, flexWrap: 'wrap' }}>
         <div className="status-pill">
           <span className={`status-dot ${state.roundActive && !lockedIn && !inCountdown ? 'turn-player' : 'turn-ai'}`} />
           <span>
             {inCountdown ? `Round ${state.round} starting in ${countdownSec}s...` : state.banner}
           </span>
         </div>
-        <div style={{ display: 'flex', gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span className="elo-pill mono">Check #{state.checkIndex}</span>
-          <span className="elo-pill mono">
-            Bo3 · You {myWins} – {oppWins} {pvp.opponentName}
-          </span>
-        </div>
+        <span className="elo-pill mono" style={{ fontSize: '0.74rem' }}>Check #{state.checkIndex}</span>
       </div>
 
       {/* TUG-OF-WAR STRENGTH METER */}
@@ -805,12 +923,12 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 export const armwrestleModule = defineGameModule({
   id: 'armwrestle',
   title: 'Arm Wrestling',
-  subtitle: 'Precision Skill Check · First to 50 · Bo3',
+  subtitle: 'Precision Skill Check · First to 50 · Bo5',
   category: 'Mini',
   icon: '💪',
   accent: '#FFE600',
-  estimatedTime: '1–2 min',
+  estimatedTime: '2–3 min',
   description:
-    '1v1 Reflex Arm Wrestling! Both players get the exact same circular skill check — hit Medium Green (+5) or inner Gold (+12). First to 50 pts wins the round (Bo3).',
+    '1v1 Reflex Arm Wrestling! Both players get the exact same circular skill check — hit Medium Green (+5) or inner Gold (+12). First to 50 pts wins the round (Best of 5).',
   Component: ArmWrestleGame,
 });

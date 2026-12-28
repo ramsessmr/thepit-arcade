@@ -98,7 +98,7 @@ export const GAME_QUICK_TIPS: Record<string, GameQuickTip> = {
     ),
   },
   armwrestle: {
-    sentence: 'Hit SPACE or click inside the shared circular skill check: Medium Green = +5 pts, inner Gold = +12 pts. First to 50 pts wins the round (Bo3).',
+    sentence: 'Hit SPACE or click inside the shared circular skill check: Medium Green = +5 pts, inner Gold = +12 pts. First to 50 pts wins the round (Bo5).',
     diagram: (
       <svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true">
         <circle cx="20" cy="17" r="12" fill="none" stroke="#2A2D38" strokeWidth="4" />
