@@ -11,6 +11,7 @@ import {
   Play,
   Settings,
   ShieldAlert,
+  ShoppingBag,
   Sparkles,
   Trophy,
   User,
@@ -55,6 +56,8 @@ import {
 } from '../core/daily';
 import { DailyCalendarModal } from './DailyCalendarModal';
 import { MatchFoundCard } from './MatchFoundCard';
+import { ShopModal } from './ShopModal';
+import { WinterSnowfall } from './WinterSnowfall';
 import { sound } from '../core/sound';
 
 type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile' | 'dev';
@@ -110,6 +113,7 @@ export const Hub: React.FC<HubProps> = ({
   const [mmPhase, setMmPhase] = useState<'idle' | 'searching' | 'found'>('idle');
   const [mmIsDaily, setMmIsDaily] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [shopOpen, setShopOpen] = useState(false);
   const [inspectedGame, setInspectedGame] = useState<GameModule | null>(null);
   const [mmElapsed, setMmElapsed] = useState(0);
   const [mmOpponent, setMmOpponent] = useState<MatchmakingOpponent | null>(null);
@@ -361,7 +365,9 @@ export const Hub: React.FC<HubProps> = ({
   };
 
   return (
-    <div className="app-container">
+    <>
+      <WinterSnowfall />
+      <div className="app-container">
       {/* Floating Top Capsule Bar */}
       <header className="capsule-bar">
         <div className="brand">
@@ -488,6 +494,18 @@ export const Hub: React.FC<HubProps> = ({
             }}
           >
             <Heart size={13} /> {profile.supporterUnlocked ? 'Supporter' : 'Support'}
+          </button>
+
+          <button
+            type="button"
+            className="btn btn-secondary btn-sm"
+            onClick={() => {
+              sound.click();
+              setShopOpen(true);
+            }}
+            title="Cosmetic Shop (Preview)"
+          >
+            <ShoppingBag size={13} /> Shop
           </button>
 
           <button
@@ -1016,6 +1034,8 @@ export const Hub: React.FC<HubProps> = ({
         />
       )}
 
+      {shopOpen && <ShopModal onClose={() => setShopOpen(false)} />}
+
       {inspectedGame && (() => {
         const gs = profile.gameStats[inspectedGame.id] || createEmptyGameStats();
         const wr = gs.played > 0 ? Math.round((gs.wins / gs.played) * 100) : 0;
@@ -1154,6 +1174,7 @@ export const Hub: React.FC<HubProps> = ({
           </div>
         );
       })()}
-    </div>
+      </div>
+    </>
   );
 };

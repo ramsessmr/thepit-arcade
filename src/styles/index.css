@@ -1803,6 +1803,56 @@ body {
   }
 }
 
+/* =========================================================
+   Subtle Winter Snowfall Theme (Main Menu Background)
+   ========================================================= */
+.winter-snow-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  overflow: hidden;
+  z-index: 0;
+}
+
+.winter-frost-glow {
+  position: absolute;
+  top: -120px;
+  left: 50%;
+  transform: translateX(-50%);
+  width: min(980px, 110vw);
+  height: 320px;
+  background: radial-gradient(ellipse at center, rgba(186, 230, 253, 0.08) 0%, rgba(56, 189, 248, 0.03) 45%, transparent 72%);
+}
+
+@keyframes snowFallDrift {
+  0% {
+    transform: translate3d(0, -16px, 0);
+  }
+  50% {
+    transform: translate3d(var(--snow-drift, 14px), 52vh, 0);
+  }
+  100% {
+    transform: translate3d(0, 104vh, 0);
+  }
+}
+
+.winter-flake {
+  position: absolute;
+  top: -14px;
+  border-radius: 50%;
+  background: radial-gradient(circle at 35% 35%, #FFFFFF, #BAE6FD);
+  box-shadow: 0 0 6px rgba(186, 230, 253, 0.45);
+  animation-name: snowFallDrift;
+  animation-timing-function: linear;
+  animation-iteration-count: infinite;
+  will-change: transform;
+}
+
+.app-container {
+  position: relative;
+  z-index: 1;
+}
+
 .name-anim-flame {
   background: linear-gradient(90deg, #EF4444, #F97316, #FDE047, #EF4444);
   background-size: 220% 220%;
