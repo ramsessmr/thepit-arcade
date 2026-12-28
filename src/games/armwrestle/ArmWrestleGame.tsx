@@ -98,7 +98,6 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   );
 
   const [countdownSec, setCountdownSec] = useState<number>(START_COUNTDOWN_SEC);
-  const [needleDeg, setNeedleDeg] = useState(0);
   const [flashKind, setFlashKind] = useState<CheckResultKind | null>(null);
 
   const finishedRef = useRef(false);
@@ -108,6 +107,7 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const localSubmittedKeyRef = useRef<string>('');
   const resolvedKeyRef = useRef<string>('');
   const needleDegRef = useRef<number>(0);
+  const needleGroupRef = useRef<SVGGElement | null>(null);
   const myLocalSubRef = useRef<{ key: string; sub: CheckSubmission } | null>(null);
   const seat1SubRef = useRef<{ key: string; sub: CheckSubmission } | null>(null);
   const [localSubState, setLocalSubState] = useState<{ key: string; sub: CheckSubmission } | null>(null);
@@ -132,12 +132,18 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     else finishOnce('loss', remoteFinish.reason);
   }, [remoteFinish, pvp.myId, finishOnce]);
 
+  const setNeedleVisual = useCallback((deg: number) => {
+    needleDegRef.current = deg;
+    if (needleGroupRef.current) {
+      needleGroupRef.current.style.transform = `rotate(${deg}deg)`;
+    }
+  }, []);
+
   // 4-second "Starting in..." countdown at the beginning of EVERY round
   useEffect(() => {
     if (!ready || !state || !state.roundActive) return;
     setCountdownSec(START_COUNTDOWN_SEC);
-    setNeedleDeg(0);
-    needleDegRef.current = 0;
+    setNeedleVisual(0);
 
     let rem = START_COUNTDOWN_SEC;
     sound.click();
@@ -360,7 +366,7 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const submitMyPressRef = useRef(submitMyPress);
   submitMyPressRef.current = submitMyPress;
 
-  // 60fps needle sweep animation (ONLY runs once 4s countdown finishes!)
+  // Zero-rerender 60/120fps GPU-accelerated needle sweep (direct SVG transform, zero React setState!)
   const curCheckKey = state ? `${state.round}-${state.checkIndex}` : '';
   const myAlreadySubmitted =
     Boolean(state?.submissions[mySeat]) || localSubState?.key === curCheckKey;
@@ -369,8 +375,7 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     if (countdownSec > 0 || myAlreadySubmitted) return;
 
     sweepStartRef.current = performance.now();
-    needleDegRef.current = 0;
-    setNeedleDeg(0);
+    setNeedleVisual(0);
 
     let rafId = 0;
     const speed = state.speedMs;
@@ -380,20 +385,18 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       const elapsed = now - sweepStartRef.current;
       const frac = elapsed / speed;
       if (frac >= 1) {
-        needleDegRef.current = 0;
-        setNeedleDeg(0);
+        setNeedleVisual(0);
         submitMyPressRef.current(true);
         return;
       }
       const deg = dir === 1 ? frac * 360 : (1 - frac) * 360;
-      needleDegRef.current = deg;
-      setNeedleDeg(deg);
+      setNeedleVisual(deg);
       rafId = window.requestAnimationFrame(step);
     };
 
     rafId = window.requestAnimationFrame(step);
     return () => window.cancelAnimationFrame(rafId);
-  }, [ready, state?.round, state?.checkIndex, state?.roundActive, countdownSec, myAlreadySubmitted]);
+  }, [ready, state?.round, state?.checkIndex, state?.roundActive, countdownSec, myAlreadySubmitted, setNeedleVisual]);
 
   // Keyboard SPACE / ENTER support
   useEffect(() => {
@@ -498,13 +501,11 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     state.bullseyeCenterDeg - SMALL_HALF_DEG,
     state.bullseyeCenterDeg + SMALL_HALF_DEG
   );
-  const displayNeedleDeg = inCountdown
+  const frozenDeg = inCountdown
     ? 0
     : lockedIn && mySub?.pressedDeg !== null
     ? mySub.pressedDeg
-    : needleDeg;
-  const needleTip = polarToCartesian(cx, cy, radius + 12, displayNeedleDeg);
-  const needleBase = polarToCartesian(cx, cy, 24, displayNeedleDeg);
+    : null;
 
   return (
     <div
@@ -600,7 +601,10 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       {/* CIRCULAR SKILL CHECK DIAL */}
       <div style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 14 }}>
         <div
-          onClick={() => submitMyPress(false)}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            submitMyPress(false);
+          }}
           role="button"
           tabIndex={0}
           aria-label="Strike Skill Check"
@@ -608,18 +612,18 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             position: 'relative',
             width: 260,
             height: 260,
+            touchAction: 'manipulation',
             cursor: state.roundActive && !lockedIn && !inCountdown ? 'pointer' : 'default',
             userSelect: 'none',
             borderRadius: '50%',
             boxShadow:
               flashKind === 'perfect'
-                ? '0 0 42px rgba(255, 230, 0, 0.65)'
+                ? '0 0 36px rgba(255, 230, 0, 0.6)'
                 : flashKind === 'good'
-                ? '0 0 34px rgba(198, 241, 53, 0.5)'
+                ? '0 0 28px rgba(198, 241, 53, 0.45)'
                 : flashKind === 'miss'
-                ? '0 0 34px rgba(255, 69, 87, 0.55)'
-                : '0 12px 36px rgba(0, 0, 0, 0.55)',
-            transition: 'box-shadow 0.2s ease',
+                ? '0 0 28px rgba(255, 69, 87, 0.5)'
+                : '0 10px 28px rgba(0, 0, 0, 0.5)',
           }}
         >
           <svg viewBox="0 0 260 260" width="260" height="260" aria-hidden="true">
@@ -657,6 +661,15 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
               opacity={inCountdown ? 0.35 : 0.9}
             />
 
+            {/* Soft outer gold glow stroke (GPU-cheap vs filter: drop-shadow) */}
+            <path
+              d={bullseyeArc}
+              fill="none"
+              stroke="rgba(255, 230, 0, 0.3)"
+              strokeWidth="30"
+              strokeLinecap="butt"
+              opacity={inCountdown ? 0.2 : 1}
+            />
             <path
               d={bullseyeArc}
               fill="none"
@@ -664,27 +677,35 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
               strokeWidth="22"
               strokeLinecap="butt"
               opacity={inCountdown ? 0.4 : 1}
-              style={{ filter: 'drop-shadow(0 0 8px rgba(255, 230, 0, 0.9))' }}
             />
 
-            <line
-              x1={needleBase.x}
-              y1={needleBase.y}
-              x2={needleTip.x}
-              y2={needleTip.y}
-              stroke={
-                flashKind === 'perfect'
-                  ? '#FFE600'
-                  : flashKind === 'good'
-                  ? '#C8FF2E'
-                  : flashKind === 'miss'
-                  ? '#FF4557'
-                  : '#FFFFFF'
-              }
-              strokeWidth="5"
-              strokeLinecap="round"
-              style={{ filter: 'drop-shadow(0 0 6px rgba(255,255,255,0.8))' }}
-            />
+            {/* GPU-accelerated rotating needle group (zero React re-renders per frame!) */}
+            <g
+              ref={needleGroupRef}
+              style={{
+                transformOrigin: `${cx}px ${cy}px`,
+                willChange: 'transform',
+                transform: frozenDeg !== null ? `rotate(${frozenDeg}deg)` : undefined,
+              }}
+            >
+              <line
+                x1={cx}
+                y1={cy - 24}
+                x2={cx}
+                y2={cy - (radius + 12)}
+                stroke={
+                  flashKind === 'perfect'
+                    ? '#FFE600'
+                    : flashKind === 'good'
+                    ? '#C8FF2E'
+                    : flashKind === 'miss'
+                    ? '#FF4557'
+                    : '#FFFFFF'
+                }
+                strokeWidth="5"
+                strokeLinecap="round"
+              />
+            </g>
 
             <circle cx={cx} cy={cy} r="40" fill="#14161E" stroke={inCountdown ? '#C8FF2E' : '#323646'} strokeWidth="2.5" />
           </svg>
@@ -729,13 +750,16 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
           </div>
         </div>
 
-        {/* BIG TACTILE STRIKE BUTTON */}
+        {/* BIG TACTILE STRIKE BUTTON (onPointerDown = 0ms touch lag on mobile!) */}
         <button
           type="button"
           className="btn btn-primary"
           disabled={!state.roundActive || lockedIn || inCountdown}
-          onClick={() => submitMyPress(false)}
-          style={{ minWidth: 230, fontSize: '0.96rem', padding: '12px 24px' }}
+          onPointerDown={(e) => {
+            e.preventDefault();
+            submitMyPress(false);
+          }}
+          style={{ minWidth: 230, fontSize: '0.96rem', padding: '12px 24px', touchAction: 'manipulation' }}
         >
           {!state.roundActive
             ? `Starting Round ${state.round + 1}...`
