@@ -38,6 +38,7 @@ function evalBlackjack(cards: PlayingCard[]): {
   lowTotal: number;
   isSoft: boolean;
   isBust: boolean;
+  isNatural: boolean;
   label: string;
 } {
   let sum = 0;
@@ -58,8 +59,15 @@ function evalBlackjack(cards: PlayingCard[]): {
   const isSoft = softAces > 0 && sum < 21;
   const lowTotal = isSoft ? sum - 10 : sum;
   const isBust = sum > 21;
-  const label = isBust ? `BUST (${sum})` : isSoft ? `${lowTotal} / ${sum}` : String(sum);
-  return { total: sum, lowTotal, isSoft, isBust, label };
+  const isNatural = cards.length === 2 && sum === 21;
+  const label = isBust
+    ? `BUST (${sum})`
+    : isNatural
+    ? 'BLACKJACK (21)'
+    : isSoft
+    ? `${lowTotal} / ${sum}`
+    : String(sum);
+  return { total: sum, lowTotal, isSoft, isBust, isNatural, label };
 }
 
 function createDealtRound(
@@ -105,17 +113,31 @@ function resolveDealerAndScore(
   const workingDeck = [...s.deck];
   const dealer = [...s.dealerHand];
 
-  // Common Dealer draws until >= 17
-  while (evalBlackjack(dealer).total < 17 && workingDeck.length > 0) {
-    dealer.push(workingDeck.shift()!);
+  // Popular Casino H17 Rule: Common Dealer hits on < 17 AND hits on Soft 17!
+  while (workingDeck.length > 0) {
+    const cur = evalBlackjack(dealer);
+    if (cur.total < 17 || (cur.total === 17 && cur.isSoft)) {
+      dealer.push(workingDeck.shift()!);
+    } else {
+      break;
+    }
   }
 
   const dEval = evalBlackjack(dealer);
   const e0 = evalBlackjack(s.hands[0]);
   const e1 = evalBlackjack(s.hands[1]);
 
-  const p0Valid = !e0.isBust && (dEval.isBust || e0.total > dEval.total);
-  const p1Valid = !e1.isBust && (dEval.isBust || e1.total > dEval.total);
+  // Natural Blackjack (2-card 21) beats a non-natural 21!
+  const beatsDealer = (e: ReturnType<typeof evalBlackjack>) => {
+    if (e.isBust) return false;
+    if (dEval.isBust) return true;
+    if (e.isNatural && !dEval.isNatural) return true;
+    if (!e.isNatural && dEval.isNatural) return false;
+    return e.total > dEval.total;
+  };
+
+  const p0Valid = beatsDealer(e0);
+  const p1Valid = beatsDealer(e1);
 
   let handWinnerSeat: 0 | 1 | 'push' = 'push';
   const nextScores: [number, number] = [...s.scores] as [number, number];
@@ -126,7 +148,9 @@ function resolveDealerAndScore(
   } else if (p1Valid && !p0Valid) {
     handWinnerSeat = 1;
   } else if (p0Valid && p1Valid) {
-    if (e0.total > e1.total) handWinnerSeat = 0;
+    if (e0.isNatural && !e1.isNatural) handWinnerSeat = 0;
+    else if (e1.isNatural && !e0.isNatural) handWinnerSeat = 1;
+    else if (e0.total > e1.total) handWinnerSeat = 0;
     else if (e1.total > e0.total) handWinnerSeat = 1;
     else handWinnerSeat = 'push';
   } else {
@@ -531,7 +555,7 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         >
           <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', gap: 10, marginBottom: 8 }}>
             <span style={{ fontSize: '0.74rem', fontWeight: 800, letterSpacing: '0.08em', color: 'var(--ink-3)', textTransform: 'uppercase' }}>
-              COMMON DEALER
+              COMMON DEALER · HITS SOFT 17
             </span>
             <span
               className="mono"
@@ -809,11 +833,11 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 export const blackjackModule = defineGameModule({
   id: 'blackjack',
   title: 'Blackjack 1v1',
-  subtitle: 'Common Dealer · First to 3 · 2x Double',
+  subtitle: 'Common Dealer (H17) · First to 3 · 2x Double',
   category: 'Card',
   icon: '🃏',
   accent: '#10B981',
   estimatedTime: '2–4 min',
-  description: 'Head-to-head Blackjack against a shared Dealer. Beat the Dealer & outscore your rival — first to 3 wins.',
+  description: 'Head-to-head Blackjack vs shared Dealer (Hits Soft 17, Natural Blackjack beats 21). First to 3 wins.',
   Component: BlackjackGame,
 });

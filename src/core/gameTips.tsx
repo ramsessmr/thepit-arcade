@@ -58,7 +58,7 @@ export const GAME_QUICK_TIPS: Record<string, GameQuickTip> = {
     ),
   },
   minesweeper: {
-    sentence: 'Same 6×6 minefield, 1 synced move each. Hit a mine alone and you lose; both hit = Draw.',
+    sentence: '8×8 minefield (10 mines) generated AFTER click #1 so your first click is always safe. Simultaneous bomb = Draw.',
     diagram: (
       <svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true">
         <rect x="4" y="4" width="26" height="26" rx="5" fill="#121216" stroke="#353542" />
@@ -86,7 +86,7 @@ export const GAME_QUICK_TIPS: Record<string, GameQuickTip> = {
     ),
   },
   blackjack: {
-    sentence: 'Beat the shared Dealer (<=21) and outscore your rival. First to 3 hand wins takes the match (1× Double = 2 pts).',
+    sentence: 'Dealer Hits Soft 17 (H17). Natural Blackjack beats 21. Outscore your rival & beat the Dealer — first to 3 wins (1× Double = 2 pts).',
     diagram: (
       <svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true">
         <rect x="4" y="3" width="22" height="28" rx="4" fill="#FAF8F3" />
