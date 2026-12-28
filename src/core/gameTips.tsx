@@ -58,7 +58,7 @@ export const GAME_QUICK_TIPS: Record<string, GameQuickTip> = {
     ),
   },
   minesweeper: {
-    sentence: '8×8 minefield (10 mines) generated AFTER click #1 so your first click is always safe. Simultaneous bomb = Draw.',
+    sentence: '8×8 minefield (14 mines) generated AFTER click #1 so your first click is always safe. Simultaneous bomb = Draw.',
     diagram: (
       <svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true">
         <rect x="4" y="4" width="26" height="26" rx="5" fill="#121216" stroke="#353542" />

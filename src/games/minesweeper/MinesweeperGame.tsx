@@ -4,7 +4,7 @@ import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
 const SIZE = 8;
-const MINES = 10;
+const MINES = 14;
 const SAFE_TOTAL = SIZE * SIZE - MINES;
 
 interface MineCell {
@@ -53,19 +53,14 @@ function generateSafeBoardAfterClicks(
   const grid = createBlankBoard();
   const forbidden = new Set<string>();
 
-  // Guarantee 3x3 safe zone around click0 and exact safe cell on click1 (plus neighbors if space allows)
-  for (let dr = -1; dr <= 1; dr++) {
-    for (let dc = -1; dc <= 1; dc++) {
-      const nr0 = click0[0] + dr;
-      const nc0 = click0[1] + dc;
-      if (nr0 >= 0 && nr0 < SIZE && nc0 >= 0 && nc0 < SIZE) {
-        forbidden.add(`${nr0}-${nc0}`);
-      }
-      const nr1 = click1[0] + dr;
-      const nc1 = click1[1] + dc;
-      if (nr1 >= 0 && nr1 < SIZE && nc1 >= 0 && nc1 < SIZE) {
-        forbidden.add(`${nr1}-${nc1}`);
-      }
+  // Guarantee safe click #1 for both players (exact clicked cell + orthogonal neighbors for click0, exact cell for click1)
+  forbidden.add(`${click0[0]}-${click0[1]}`);
+  forbidden.add(`${click1[0]}-${click1[1]}`);
+  for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
+    const nr0 = click0[0] + dr;
+    const nc0 = click0[1] + dc;
+    if (nr0 >= 0 && nr0 < SIZE && nc0 >= 0 && nc0 < SIZE) {
+      forbidden.add(`${nr0}-${nc0}`);
     }
   }
 
@@ -162,7 +157,7 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     grids: [createBlankBoard(), createBlankBoard()],
     pendingHit: [null, null],
     roundActive: true,
-    banner: 'Round 1 (8×8 · 10 Mines) · Move #1 is 100% safe — pick your opening tile!',
+    banner: 'Round 1 (8×8 · 14 Mines) · Move #1 is 100% safe — pick your opening tile!',
   }));
 
   const [flagMode, setFlagMode] = useState(false);
@@ -487,7 +482,7 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       grids: [createBlankBoard(), createBlankBoard()],
       pendingHit: [null, null],
       roundActive: true,
-      banner: `Round ${nextR} (8×8 · 10 Mines) · Move #1 is 100% safe — pick your opening tile!`,
+      banner: `Round ${nextR} (8×8 · 14 Mines) · Move #1 is 100% safe — pick your opening tile!`,
     });
   };
 
@@ -578,22 +573,22 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                       placeItems: 'center',
                       cursor: iAlreadyMoved && state.roundActive ? 'wait' : 'pointer',
                       background: isPendingOpening
-                        ? 'rgba(198, 241, 53, 0.22)'
+                        ? 'rgba(198, 241, 53, 0.28)'
                         : cell.revealed
                         ? cell.hasMine
-                          ? 'rgba(248, 113, 113, 0.28)'
-                          : '#101116'
-                        : '#3A3D4C',
+                          ? 'rgba(248, 113, 113, 0.3)'
+                          : '#0E0F14'
+                        : '#5E6478',
                       border: isPendingOpening
                         ? '1.5px solid var(--accent)'
                         : cell.revealed
                         ? cell.hasMine
                           ? '1.5px solid #F87171'
-                          : '1px solid #22242E'
-                        : '1px solid #565A6E',
+                          : '1px solid #1E2028'
+                        : '1px solid #7E869E',
                       boxShadow: cell.revealed
-                        ? 'inset 0 1px 3px rgba(0, 0, 0, 0.55)'
-                        : 'inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 2px 4px rgba(0, 0, 0, 0.35)',
+                        ? 'inset 0 1px 4px rgba(0, 0, 0, 0.65)'
+                        : 'inset 0 1.5px 0 rgba(255, 255, 255, 0.25), 0 2px 5px rgba(0, 0, 0, 0.4)',
                       color:
                         cell.revealed && cell.adjacent > 0
                           ? NUMBER_COLORS[cell.adjacent] || '#F4F4F6'
@@ -687,6 +682,6 @@ export const minesweeperModule = defineGameModule({
   icon: '💣',
   accent: '#C6F135',
   estimatedTime: '1–3 min',
-  description: '8×8 minefield (10 mines) generated AFTER your first click so click #1 is always safe. Simultaneous bomb = Draw.',
+  description: '8×8 minefield (14 mines) generated AFTER your first click so click #1 is always safe. Simultaneous bomb = Draw.',
   Component: MinesweeperGame,
 });
