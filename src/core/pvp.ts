@@ -339,7 +339,7 @@ export function usePvpState<T extends Record<string, unknown>>(
       if (!active) return;
       const incomingVer = typeof row.version === 'number' ? row.version : 0;
       if (row.state && typeof row.state === 'object' && Object.keys(row.state as object).length > 0) {
-        if (incomingVer >= versionRef.current) {
+        if (versionRef.current === 0 || incomingVer > versionRef.current) {
           versionRef.current = incomingVer;
           setState(row.state as T);
         }

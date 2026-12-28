@@ -509,9 +509,9 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       const nextRound = isPush ? state.round : state.round + 1;
       const nextStarter: 0 | 1 = state.starterSeat === 0 ? 1 : 0;
       void commitState(createDealtRound(nextRound, state.scores, state.doubleUsed, nextStarter));
-    }, 2600);
+    }, 2400);
     return () => window.clearTimeout(t);
-  }, [state?.phase, state?.round, state?.handWinnerSeat, state?.scores, mySeat]);
+  }, [state?.phase, state?.round, state?.handWinnerSeat, state?.scores[0], state?.scores[1], mySeat]);
 
   // 10-second turn countdown + Auto-Stand on expiry (Seat 0 also enforces fallback if opponent lags)
   const timeoutGuardRef = useRef<string>('');

@@ -452,9 +452,9 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         roundActive: true,
         banner: `Round ${nextR} · Get ready! First to ${TARGET_POINTS} pts wins the round.`,
       });
-    }, 2600);
+    }, 2400);
     return () => window.clearTimeout(t);
-  }, [ready, state?.roundActive, state?.round, state?.roundWins, mySeat, commitState]);
+  }, [ready, state?.roundActive, state?.round, state?.roundWins[0], state?.roundWins[1], mySeat, commitState]);
 
   if (!ready || !state) {
     return (

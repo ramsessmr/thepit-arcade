@@ -272,9 +272,9 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         roundActive: true,
         banner: `Round ${nextR} (8×8 · 14 Mines) · Move #1 is 100% safe — pick your opening tile!`,
       });
-    }, 2600);
+    }, 2400);
     return () => window.clearTimeout(t);
-  }, [ready, state?.roundActive, state?.round, state?.scores, pvp.mySeat]);
+  }, [ready, state?.roundActive, state?.round, state?.scores[0], state?.scores[1], pvp.mySeat]);
 
   // Optional Pit Bot Move #1 (Safe First-Click Generation) + Subsequent Synchronized Moves
   useEffect(() => {

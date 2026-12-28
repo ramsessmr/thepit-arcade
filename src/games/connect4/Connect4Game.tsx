@@ -217,7 +217,7 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       });
     }, 2400);
     return () => window.clearTimeout(t);
-  }, [ready, state?.roundOverMsg, state?.round, state?.scores, pvp.mySeat]);
+  }, [ready, state?.roundOverMsg, state?.round, state?.scores[0], state?.scores[1], pvp.mySeat]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
