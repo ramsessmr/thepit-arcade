@@ -11,6 +11,7 @@ interface ChessPvpState extends Record<string, unknown> {
   moveLog: string[];
   whiteTime: number;
   blackTime: number;
+  turnStartedAt?: number;
   drawOfferBy: 0 | 1 | null;
 }
 
@@ -32,6 +33,7 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     moveLog: [],
     whiteTime: 180,
     blackTime: 180,
+    turnStartedAt: Date.now(),
     drawOfferBy: null,
   }));
 
@@ -59,13 +61,12 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
   useEffect(() => {
     if (!state) return;
-    setLocalClock({ w: state.whiteTime, b: state.blackTime });
     if (state.moveLog.length > prevMoveCountRef.current) {
       sound.move();
       prevMoveCountRef.current = state.moveLog.length;
       setSelectedSq(null);
     }
-  }, [state]);
+  }, [state?.moveLog.length]);
 
   const game = useMemo(() => new Chess(state?.fen), [state?.fen]);
   const board = game.board();
@@ -73,52 +74,50 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const inCheck = game.inCheck();
   const isMyTurn = ready && turn === myColor && !finishedRef.current;
 
-  // Live blitz countdown
+  // Live blitz countdown anchored to state.turnStartedAt (never bounces on poll!)
   useEffect(() => {
     if (!ready || !state) return;
-    const timer = window.setInterval(() => {
+    const baseStart = state.turnStartedAt || Date.now();
+    const tick = () => {
       if (finishedRef.current) return;
-      setLocalClock((prev) => {
-        if (turn === 'w') {
-          if (prev.w <= 1) {
-            if (myColor === 'w') {
-              void commitState(
-                { ...state, whiteTime: 0 },
-                { winnerSeat: 1, reason: 'White ran out of time (3:00 clock).' }
-              );
-              finishOnce('loss', 'Time expired on your 3-minute clock.');
-            } else if (pvp.isBot) {
-              void commitState(
-                { ...state, whiteTime: 0 },
-                { winnerSeat: 1, reason: 'Time expired on the 3-minute clock.' }
-              );
-            }
-            return { ...prev, w: 0 };
-          }
-          return { ...prev, w: prev.w - 1 };
-        } else {
-          if (prev.b <= 1) {
-            if (myColor === 'b') {
-              void commitState(
-                { ...state, blackTime: 0 },
-                { winnerSeat: 0, reason: 'Black ran out of time (3:00 clock).' }
-              );
-              finishOnce('loss', 'Time expired on your 3-minute clock.');
-            } else if (pvp.isBot) {
-              void commitState(
-                { ...state, blackTime: 0 },
-                { winnerSeat: 0, reason: 'Pit Bot ran out of time (3:00 clock).' }
-              );
-              finishOnce('win', 'Pit Bot ran out of time!');
-            }
-            return { ...prev, b: 0 };
-          }
-          return { ...prev, b: prev.b - 1 };
+      const elapsed = Math.max(0, Math.floor((Date.now() - baseStart) / 1000));
+      const wRem = turn === 'w' ? Math.max(0, state.whiteTime - elapsed) : state.whiteTime;
+      const bRem = turn === 'b' ? Math.max(0, state.blackTime - elapsed) : state.blackTime;
+      setLocalClock({ w: wRem, b: bRem });
+
+      if (turn === 'w' && wRem <= 0) {
+        if (myColor === 'w') {
+          void commitState(
+            { ...state, whiteTime: 0 },
+            { winnerSeat: 1, reason: 'White ran out of time (3:00 clock).' }
+          );
+          finishOnce('loss', 'Time expired on your 3-minute clock.');
+        } else if (pvp.isBot) {
+          void commitState(
+            { ...state, whiteTime: 0 },
+            { winnerSeat: 1, reason: 'Time expired on the 3-minute clock.' }
+          );
         }
-      });
-    }, 1000);
+      } else if (turn === 'b' && bRem <= 0) {
+        if (myColor === 'b') {
+          void commitState(
+            { ...state, blackTime: 0 },
+            { winnerSeat: 0, reason: 'Black ran out of time (3:00 clock).' }
+          );
+          finishOnce('loss', 'Time expired on your 3-minute clock.');
+        } else if (pvp.isBot) {
+          void commitState(
+            { ...state, blackTime: 0 },
+            { winnerSeat: 0, reason: 'Pit Bot ran out of time (3:00 clock).' }
+          );
+          finishOnce('win', 'Pit Bot ran out of time!');
+        }
+      }
+    };
+    tick();
+    const timer = window.setInterval(tick, 250);
     return () => window.clearInterval(timer);
-  }, [ready, turn, state, myColor]);
+  }, [ready, turn, state?.whiteTime, state?.blackTime, state?.turnStartedAt, myColor]);
 
   const legalTargets = useMemo(() => {
     if (!selectedSq || !isMyTurn) return new Map<Square, Move>();
@@ -191,6 +190,7 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
       moveLog: [...state.moveLog, applied.san],
       whiteTime: localClock.w,
       blackTime: localClock.b,
+      turnStartedAt: Date.now(),
       drawOfferBy: null,
     };
 
