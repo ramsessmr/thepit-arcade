@@ -1,5 +1,5 @@
-import React from 'react';
-import { Calendar, Check, Sparkles, X } from 'lucide-react';
+import React, { useEffect, useState } from 'react';
+import { Calendar, Check, Clock, Sparkles, X } from 'lucide-react';
 import {
   type DailyProgressState,
   getDailyGamesForDate,
@@ -14,15 +14,47 @@ interface DailyCalendarModalProps {
 
 const WEEKDAYS = ['Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat', 'Sun'];
 
+function getUntilMidnight(): { formatted: string; todayKey: string; timeZone: string } {
+  const now = new Date();
+  const nextMidnight = new Date(
+    now.getFullYear(),
+    now.getMonth(),
+    now.getDate() + 1,
+    0,
+    0,
+    0,
+    0
+  );
+  const diffSec = Math.max(0, Math.floor((nextMidnight.getTime() - now.getTime()) / 1000));
+  const h = String(Math.floor(diffSec / 3600)).padStart(2, '0');
+  const m = String(Math.floor((diffSec % 3600) / 60)).padStart(2, '0');
+  const s = String(diffSec % 60).padStart(2, '0');
+  const tz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local Time';
+  return {
+    formatted: `${h}:${m}:${s}`,
+    todayKey: getTodayDateKey(now),
+    timeZone: tz,
+  };
+}
+
 export const DailyCalendarModal: React.FC<DailyCalendarModalProps> = ({
   daily,
   onStartDaily,
   onClose,
 }) => {
+  const [clock, setClock] = useState(() => getUntilMidnight());
+
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      setClock(getUntilMidnight());
+    }, 1000);
+    return () => window.clearInterval(id);
+  }, []);
+
   const now = new Date();
   const year = now.getFullYear();
   const month = now.getMonth();
-  const todayKey = getTodayDateKey(now);
+  const todayKey = clock.todayKey;
   const monthLabel = now.toLocaleString('en-US', { month: 'long', year: 'numeric' });
 
   const firstDayOfMonth = new Date(year, month, 1);
@@ -77,6 +109,31 @@ export const DailyCalendarModal: React.FC<DailyCalendarModalProps> = ({
           <button type="button" className="icon-btn" onClick={onClose} aria-label="Close">
             <X size={16} />
           </button>
+        </div>
+
+        {/* Local Timezone + Live Countdown Until Next Day (00:00 Local Rotation) */}
+        <div
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: 10,
+            padding: '10px 14px',
+            borderRadius: 11,
+            background: 'rgba(234, 179, 8, 0.1)',
+            border: '1px solid rgba(250, 204, 21, 0.35)',
+            marginBottom: 14,
+            flexWrap: 'wrap',
+          }}
+        >
+          <div style={{ display: 'flex', alignItems: 'center', gap: 7, fontSize: '0.8rem', color: 'var(--ink-2)', fontWeight: 600 }}>
+            <Clock size={14} style={{ color: '#FACC15' }} />
+            <span>Until next day</span>
+            <span style={{ fontSize: '0.72rem', color: 'var(--ink-3)' }}>({clock.timeZone})</span>
+          </div>
+          <span className="mono" style={{ fontSize: '0.96rem', fontWeight: 800, color: '#FDE047' }}>
+            {clock.formatted}
+          </span>
         </div>
 
         {/* Month Calendar Grid */}

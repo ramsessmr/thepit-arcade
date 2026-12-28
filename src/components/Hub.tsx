@@ -196,7 +196,14 @@ export const Hub: React.FC<HubProps> = ({
     setSpinning(false);
   };
 
-  const todayKey = getTodayDateKey();
+  const [todayKey, setTodayKey] = useState(() => getTodayDateKey());
+  useEffect(() => {
+    const id = window.setInterval(() => {
+      const nextKey = getTodayDateKey();
+      setTodayKey((prev) => (prev === nextKey ? prev : nextKey));
+    }, 5000);
+    return () => window.clearInterval(id);
+  }, []);
   const [dailyGame1, dailyGame2] = useMemo(() => getDailyGamesForDate(todayKey), [todayKey]);
   const todayDoneIds = dailyProgress.byDate[todayKey] || [];
   const daily1Done = todayDoneIds.includes(dailyGame1.id);
