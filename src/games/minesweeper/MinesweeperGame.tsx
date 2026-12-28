@@ -42,9 +42,9 @@ function createBlankBoard(): MineCell[][] {
 }
 
 /**
- * Generates an 8x8 minefield (10 mines) AFTER the first click, guaranteeing:
- * - Zero mines on either player's first click
- * - A 3x3 safe opening around the primary first click so the opening cascades cleanly!
+ * Generates an 8x8 minefield (14 mines) AFTER the first click, guaranteeing:
+ * - Full 3x3 safe zone around BOTH players' first clicks (standard Minesweeper rule)
+ * - Guaranteed adjacent === 0 on click #1 so flood-fill always opens a clean starting area!
  */
 function generateSafeBoardAfterClicks(
   click0: [number, number],
@@ -53,14 +53,15 @@ function generateSafeBoardAfterClicks(
   const grid = createBlankBoard();
   const forbidden = new Set<string>();
 
-  // Guarantee safe click #1 for both players (exact clicked cell + orthogonal neighbors for click0, exact cell for click1)
-  forbidden.add(`${click0[0]}-${click0[1]}`);
-  forbidden.add(`${click1[0]}-${click1[1]}`);
-  for (const [dr, dc] of [[-1, 0], [1, 0], [0, -1], [0, 1]]) {
-    const nr0 = click0[0] + dr;
-    const nc0 = click0[1] + dc;
-    if (nr0 >= 0 && nr0 < SIZE && nc0 >= 0 && nc0 < SIZE) {
-      forbidden.add(`${nr0}-${nc0}`);
+  for (const [cr, cc] of [click0, click1]) {
+    for (let dr = -1; dr <= 1; dr++) {
+      for (let dc = -1; dc <= 1; dc++) {
+        const nr = cr + dr;
+        const nc = cc + dc;
+        if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE) {
+          forbidden.add(`${nr}-${nc}`);
+        }
+      }
     }
   }
 
@@ -576,19 +577,19 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                         ? 'rgba(198, 241, 53, 0.28)'
                         : cell.revealed
                         ? cell.hasMine
-                          ? 'rgba(248, 113, 113, 0.3)'
-                          : '#0E0F14'
-                        : '#5E6478',
+                          ? 'rgba(248, 113, 113, 0.32)'
+                          : '#111319'
+                        : '#788096',
                       border: isPendingOpening
                         ? '1.5px solid var(--accent)'
                         : cell.revealed
                         ? cell.hasMine
                           ? '1.5px solid #F87171'
-                          : '1px solid #1E2028'
-                        : '1px solid #7E869E',
+                          : '1px solid #1E212B'
+                        : '1px solid #9AA3BC',
                       boxShadow: cell.revealed
-                        ? 'inset 0 1px 4px rgba(0, 0, 0, 0.65)'
-                        : 'inset 0 1.5px 0 rgba(255, 255, 255, 0.25), 0 2px 5px rgba(0, 0, 0, 0.4)',
+                        ? 'inset 0 2px 5px rgba(0, 0, 0, 0.7)'
+                        : 'inset 0 2px 0 rgba(255, 255, 255, 0.28), 0 2px 5px rgba(0, 0, 0, 0.42)',
                       color:
                         cell.revealed && cell.adjacent > 0
                           ? NUMBER_COLORS[cell.adjacent] || '#F4F4F6'
@@ -644,14 +645,14 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
                     placeItems: 'center',
                     background: cell.revealed
                       ? cell.hasMine
-                        ? 'rgba(248, 113, 113, 0.25)'
-                        : '#15181C'
-                      : '#1B1B22',
+                        ? 'rgba(248, 113, 113, 0.28)'
+                        : '#111319'
+                      : '#4C5266',
                     border: cell.revealed
                       ? cell.hasMine
                         ? '1.5px solid #F87171'
-                        : '1px solid #262A33'
-                      : '1px solid #2A2A34',
+                        : '1px solid #1F222C'
+                      : '1px solid #68708A',
                     color: '#A1A1AA',
                   }}
                 >
