@@ -6,6 +6,7 @@ import { checkersModule } from './checkers/CheckersGame';
 import { othelloModule } from './othello/OthelloGame';
 import { connect4Module } from './connect4/Connect4Game';
 import { minesweeperModule } from './minesweeper/MinesweeperGame';
+import { armwrestleModule } from './armwrestle/ArmWrestleGame';
 
 export const GAMES: GameModule[] = [
   chessModule,
@@ -15,6 +16,7 @@ export const GAMES: GameModule[] = [
   othelloModule,
   connect4Module,
   minesweeperModule,
+  armwrestleModule,
 ];
 
 export function getGameById(id: string): GameModule | undefined {

@@ -895,6 +895,7 @@ const GAME_ELO_K: Record<string, { k: number; xpWin: number }> = {
   blackjack: { k: 32, xpWin: 46 },
   connect4: { k: 26, xpWin: 40 },
   minesweeper: { k: 24, xpWin: 38 },
+  armwrestle: { k: 26, xpWin: 42 },
 };
 
 export function applyMatchResult(
