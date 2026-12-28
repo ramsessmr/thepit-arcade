@@ -634,6 +634,7 @@ export const App: React.FC = () => {
             allAccounts={[profile]}
             cloudAccounts={cloudAccounts}
             onLaunchGame={(g) => startMatchmaking(g)}
+            onMatchReady={(game, opponent) => launchGame(game, null, opponent)}
             onPlayRandomPreview={() => {
               sound.click();
               setRouletteMode('preview');

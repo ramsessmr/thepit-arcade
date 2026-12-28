@@ -556,11 +556,12 @@ export interface MatchmakingJoinResult {
   matched: boolean;
   queueId?: string;
   roomId?: string;
+  matchedGameId?: string;
   opponent?: MatchmakingOpponent;
   error?: string;
 }
 
-export async function joinMatchmakingQueue(gameId: string): Promise<MatchmakingJoinResult> {
+export async function joinMatchmakingQueue(gameId = 'any'): Promise<MatchmakingJoinResult> {
   if (!supabase) return { ok: false, matched: false, error: 'Cloud database not configured.' };
   const { data, error } = await supabase.rpc('find_or_join_matchmaking', {
     p_game_id: gameId,
@@ -574,6 +575,7 @@ export async function joinMatchmakingQueue(gameId: string): Promise<MatchmakingJ
     matched: Boolean(res.matched),
     queueId: res.queueId as string | undefined,
     roomId: res.roomId as string | undefined,
+    matchedGameId: res.matchedGameId as string | undefined,
     opponent: res.opponent as MatchmakingOpponent | undefined,
     error: res.error as string | undefined,
   };
@@ -592,6 +594,7 @@ export async function pollMatchmakingQueue(queueId: string): Promise<Matchmaking
     ok: Boolean(res.ok),
     matched: Boolean(res.matched),
     roomId: res.roomId as string | undefined,
+    matchedGameId: res.matchedGameId as string | undefined,
     opponent: res.opponent as MatchmakingOpponent | undefined,
     error: res.error as string | undefined,
   };

@@ -39,7 +39,13 @@ import { LeaderboardView } from './LeaderboardView';
 import { ProfileView } from './ProfileView';
 import { FriendsView, type ActiveDuelConfig } from './FriendsView';
 import { AdminDevPanel } from './AdminDevPanel';
-import type { CloudProfileRow } from '../core/supabase';
+import {
+  cancelMatchmakingQueue,
+  type CloudProfileRow,
+  joinMatchmakingQueue,
+  type MatchmakingOpponent,
+  pollMatchmakingQueue,
+} from '../core/supabase';
 import { sound } from '../core/sound';
 
 type HubTab = 'arcade' | 'friends' | 'leaderboards' | 'profile' | 'dev';
@@ -49,6 +55,7 @@ interface HubProps {
   allAccounts: PlayerProfile[];
   cloudAccounts: PlayerProfile[];
   onLaunchGame: (game: GameModule) => void;
+  onMatchReady: (game: GameModule, opponent: MatchmakingOpponent | null) => void;
   onPlayRandomPreview: () => void;
   onStartDuel: (duel: ActiveDuelConfig) => void;
   onOpenDuelLobby: (inviteId: string) => void;
@@ -73,6 +80,7 @@ export const Hub: React.FC<HubProps> = ({
   allAccounts,
   cloudAccounts,
   onLaunchGame,
+  onMatchReady,
   onPlayRandomPreview,
   onStartDuel,
   onOpenDuelLobby,
@@ -88,7 +96,20 @@ export const Hub: React.FC<HubProps> = ({
   const [activeTab, setActiveTab] = useState<HubTab>('arcade');
   const [filter, setFilter] = useState<'All' | GameCategory>('All');
   const [reelIndex, setReelIndex] = useState<number>(GAMES.length + 0); // start on Chess centered
+  const [reelNoTransition, setReelNoTransition] = useState(false);
   const [spinning, setSpinning] = useState(false);
+  const [mmPhase, setMmPhase] = useState<'idle' | 'searching' | 'found' | 'ai_fallback'>('idle');
+  const [mmElapsed, setMmElapsed] = useState(0);
+  const [mmOpponent, setMmOpponent] = useState<MatchmakingOpponent | null>(null);
+  const [mmResolvedGame, setMmResolvedGame] = useState<GameModule | null>(null);
+  const mmQueueIdRef = useRef<string | null>(null);
+  const mmSettledRef = useRef(false);
+  const mmTimersRef = useRef<{
+    poll?: number;
+    tick?: number;
+    roll?: number;
+    launch?: number;
+  }>({});
   const [copiedHistoryId, setCopiedHistoryId] = useState<string | null>(null);
   const reelViewportRef = useRef<HTMLDivElement | null>(null);
   const poolDockRef = useRef<HTMLDivElement | null>(null);
@@ -120,46 +141,161 @@ export const Hub: React.FC<HubProps> = ({
 
   const currentReelGame = reelItems[reelIndex % reelItems.length] || GAMES[0];
 
-  const handleSpinReelAndLaunch = (autoLaunch: boolean) => {
-    if (spinning) return;
-    setSpinning(true);
-    const currentBase = reelIndex % GAMES.length;
-    const chosen = pickRandomGame(GAMES[currentBase].id);
-    const chosenIdx = GAMES.findIndex((g) => g.id === chosen.id);
-
-    // Jump to a crisp forward slot 2 cycles ahead so the horizontal reel sweeps smoothly
-    const targetSlot = GAMES.length * 3 + chosenIdx;
-    setReelIndex(targetSlot);
-
-    // Acoustic marimba ticks synced to deceleration
-    [0, 90, 190, 310, 450, 620, 820].forEach((ms, i) => {
-      window.setTimeout(() => sound.rollTick(i), ms);
-    });
-
-    window.setTimeout(() => {
-      sound.rollSelect();
-      setSpinning(false);
-      // Quietly reset reel position to equivalent mid-strip slot after transition
-      if (autoLaunch) {
-        window.setTimeout(() => onLaunchGame(chosen), 260);
-      }
-    }, 1020);
+  const clearAllMmTimers = () => {
+    const t = mmTimersRef.current;
+    if (t.poll) window.clearInterval(t.poll);
+    if (t.tick) window.clearInterval(t.tick);
+    if (t.roll) window.clearInterval(t.roll);
+    if (t.launch) window.clearTimeout(t.launch);
+    mmTimersRef.current = {};
   };
 
-  // Space keyboard shortcut to spin/launch on Launcher tab
+  useEffect(() => {
+    return () => {
+      clearAllMmTimers();
+      if (!mmSettledRef.current && mmQueueIdRef.current) {
+        void cancelMatchmakingQueue(mmQueueIdRef.current);
+      }
+    };
+  }, []);
+
+  const landReelOnGame = (targetGame: GameModule) => {
+    const idx = Math.max(0, GAMES.findIndex((g) => g.id === targetGame.id));
+    setReelNoTransition(false);
+    setSpinning(true);
+    setReelIndex(GAMES.length * 3 + idx);
+    [0, 120, 260, 440, 660].forEach((ms, i) => {
+      window.setTimeout(() => sound.rollTick(i), ms);
+    });
+  };
+
+  const handleCancelInlineSearch = () => {
+    sound.click();
+    mmSettledRef.current = true;
+    clearAllMmTimers();
+    if (mmQueueIdRef.current) {
+      void cancelMatchmakingQueue(mmQueueIdRef.current);
+      mmQueueIdRef.current = null;
+    }
+    setMmPhase('idle');
+    setMmElapsed(0);
+    setMmOpponent(null);
+    setMmResolvedGame(null);
+    setSpinning(false);
+  };
+
+  const handleStartInlineMatchmaking = async () => {
+    if (mmPhase !== 'idle' || spinning) return;
+    sound.click();
+    mmSettledRef.current = false;
+    clearAllMmTimers();
+    setMmPhase('searching');
+    setMmElapsed(0);
+    setMmOpponent(null);
+    setMmResolvedGame(null);
+    setReelNoTransition(false);
+
+    // Continuously roll the game reel bar underneath while searching
+    mmTimersRef.current.roll = window.setInterval(() => {
+      setReelIndex((prev) => {
+        if (prev >= GAMES.length * 3) {
+          setReelNoTransition(true);
+          window.requestAnimationFrame(() => setReelNoTransition(false));
+          return GAMES.length;
+        }
+        return prev + 1;
+      });
+    }, 240);
+
+    const finishWithOpponent = (opp: MatchmakingOpponent, matchedGameId?: string) => {
+      if (mmSettledRef.current) return;
+      mmSettledRef.current = true;
+      clearAllMmTimers();
+      const target =
+        GAMES.find((g) => g.id === matchedGameId) || pickRandomGame();
+      setMmOpponent(opp);
+      setMmResolvedGame(target);
+      setMmPhase('found');
+      landReelOnGame(target);
+      sound.rollSelect();
+      mmTimersRef.current.launch = window.setTimeout(() => {
+        setMmPhase('idle');
+        setSpinning(false);
+        onMatchReady(target, opp);
+      }, 1350);
+    };
+
+    const finishWithAiFallback = () => {
+      if (mmSettledRef.current) return;
+      mmSettledRef.current = true;
+      clearAllMmTimers();
+      if (mmQueueIdRef.current) {
+        void cancelMatchmakingQueue(mmQueueIdRef.current);
+        mmQueueIdRef.current = null;
+      }
+      const target = pickRandomGame();
+      setMmOpponent(null);
+      setMmResolvedGame(target);
+      setMmPhase('ai_fallback');
+      landReelOnGame(target);
+      sound.rollSelect();
+      mmTimersRef.current.launch = window.setTimeout(() => {
+        setMmPhase('idle');
+        setSpinning(false);
+        onMatchReady(target, null);
+      }, 1250);
+    };
+
+    // 1-second timer up to 15s
+    mmTimersRef.current.tick = window.setInterval(() => {
+      setMmElapsed((prev) => {
+        const next = prev + 1;
+        if (next >= 15) {
+          finishWithAiFallback();
+          return 15;
+        }
+        return next;
+      });
+    }, 1000);
+
+    // Join global ELO-first matchmaking queue ('any')
+    const joinRes = await joinMatchmakingQueue('any');
+    if (mmSettledRef.current) return;
+
+    if (joinRes.ok && joinRes.matched && joinRes.opponent) {
+      finishWithOpponent(joinRes.opponent, joinRes.matchedGameId);
+      return;
+    }
+
+    if (joinRes.queueId) {
+      mmQueueIdRef.current = joinRes.queueId;
+      mmTimersRef.current.poll = window.setInterval(async () => {
+        if (mmSettledRef.current || !mmQueueIdRef.current) return;
+        const pollRes = await pollMatchmakingQueue(mmQueueIdRef.current);
+        if (pollRes.ok && pollRes.matched && pollRes.opponent) {
+          finishWithOpponent(pollRes.opponent, pollRes.matchedGameId);
+        }
+      }, 1500);
+    }
+  };
+
+  // Space keyboard shortcut to start matchmaking (Esc cancels search)
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (activeTab !== 'arcade') return;
       const tag = (e.target as HTMLElement | null)?.tagName;
       if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'BUTTON') return;
-      if (e.code === 'Space') {
+      if (e.code === 'Space' && mmPhase === 'idle') {
         e.preventDefault();
-        handleSpinReelAndLaunch(true);
+        void handleStartInlineMatchmaking();
+      } else if (e.code === 'Escape' && mmPhase === 'searching') {
+        e.preventDefault();
+        handleCancelInlineSearch();
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [activeTab, spinning, reelIndex]);
+  }, [activeTab, mmPhase, spinning, reelIndex]);
 
   const tier = getRankTier(profile.elo);
   const nextTier = getNextRankTier(profile.elo);
@@ -388,14 +524,48 @@ export const Hub: React.FC<HubProps> = ({
               </div>
 
               <div style={{ position: 'relative', zIndex: 2 }}>
-                <h2 className="hero-headline">
-                  Enter ThePit.
-                  <br />
-                  Prove your rating.
-                </h2>
-                <p className="hero-sub">
-                  {currentReelGame.title} — {currentReelGame.description}
-                </p>
+                {mmPhase === 'searching' ? (
+                  <>
+                    <h2 className="hero-headline" style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                      <span className="search-pulse-dot" />
+                      Searching player...
+                    </h2>
+                    <p className="hero-sub mono">
+                      00:{String(mmElapsed).padStart(2, '0')} / 00:15 · Matching by ELO ({profile.elo}) · Random game rolls on match
+                    </p>
+                  </>
+                ) : mmPhase === 'found' && mmOpponent && mmResolvedGame ? (
+                  <>
+                    <h2 className="hero-headline" style={{ color: 'var(--success)' }}>
+                      Opponent Found!
+                    </h2>
+                    <p className="hero-sub">
+                      vs <strong>{mmOpponent.displayName}</strong>{' '}
+                      <span className="mono" style={{ color: 'var(--accent)' }}>{mmOpponent.tag}</span>{' '}
+                      ({mmOpponent.elo} ELO) · Rolling <strong>{mmResolvedGame.title}</strong>...
+                    </p>
+                  </>
+                ) : mmPhase === 'ai_fallback' && mmResolvedGame ? (
+                  <>
+                    <h2 className="hero-headline">
+                      No player found (15s)
+                    </h2>
+                    <p className="hero-sub">
+                      Launching <strong>{mmResolvedGame.title}</strong> vs <strong style={{ color: 'var(--accent)' }}>Pit AI</strong>...
+                    </p>
+                  </>
+                ) : (
+                  <>
+                    <h2 className="hero-headline">
+                      Enter ThePit.
+                      <br />
+                      Prove your rating.
+                    </h2>
+                    <p className="hero-sub">
+                      {currentReelGame.title} — {currentReelGame.description}
+                    </p>
+                  </>
+                )}
               </div>
 
               {/* Horizontal Slot-Roll Reel */}
@@ -405,8 +575,12 @@ export const Hub: React.FC<HubProps> = ({
                   className="reel-track"
                   style={{
                     transform: `translateX(${reelTranslateX}px)`,
-                    transition: spinning
-                      ? 'transform 0.98s cubic-bezier(0.12, 0.85, 0.22, 1)'
+                    transition: reelNoTransition
+                      ? 'none'
+                      : mmPhase === 'searching'
+                      ? 'transform 0.24s linear'
+                      : spinning
+                      ? 'transform 0.95s cubic-bezier(0.12, 0.85, 0.22, 1)'
                       : 'transform 0.35s ease',
                   }}
                 >
@@ -428,23 +602,40 @@ export const Hub: React.FC<HubProps> = ({
               </div>
 
               <div className="hero-cta-row">
-                <button
-                  type="button"
-                  className="btn btn-play-primary"
-                  disabled={spinning}
-                  onClick={() => handleSpinReelAndLaunch(true)}
-                >
-                  <Play size={16} fill="currentColor" /> {spinning ? 'Spinning Pool...' : 'Launch Match'}
-                </button>
-                <button
-                  type="button"
-                  className="btn btn-ghost"
-                  onClick={onPlayRandomPreview}
-                >
-                  <Dices size={15} /> Spin &amp; reroll
-                </button>
+                {mmPhase === 'searching' ? (
+                  <button
+                    type="button"
+                    className="btn btn-danger"
+                    onClick={handleCancelInlineSearch}
+                  >
+                    Cancel Search ({15 - mmElapsed}s)
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    className="btn btn-play-primary"
+                    disabled={mmPhase !== 'idle' || spinning}
+                    onClick={() => void handleStartInlineMatchmaking()}
+                  >
+                    <Play size={16} fill="currentColor" />{' '}
+                    {mmPhase === 'found'
+                      ? 'Launching Match...'
+                      : mmPhase === 'ai_fallback'
+                      ? 'Starting Pit AI...'
+                      : 'Launch Match'}
+                  </button>
+                )}
+                {mmPhase === 'idle' && (
+                  <button
+                    type="button"
+                    className="btn btn-ghost"
+                    onClick={onPlayRandomPreview}
+                  >
+                    <Dices size={15} /> Spin &amp; reroll
+                  </button>
+                )}
                 <span className="kbd-hint" style={{ marginLeft: 'auto' }}>
-                  Space to spin
+                  {mmPhase === 'searching' ? 'Esc to cancel' : 'Space to search'}
                 </span>
               </div>
             </div>
