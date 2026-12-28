@@ -585,8 +585,12 @@ const UnoPartyView: React.FC<{
 /* =========================================================
    BLACKJACK PARTY (2–4 PLAYERS VS COMMON DEALER · H17)
    ========================================================= */
+const BJ_PARTY_TURN_SEC = 10;
+
 interface BjPartySeat {
   hand: PlayingCard[];
+  splitHand?: PlayingCard[] | null;
+  activeSubHand?: 0 | 1;
   status: 'playing' | 'stood' | 'bust';
   doubledThisRound: boolean;
   doubleUsedInMatch: boolean;
@@ -600,8 +604,15 @@ interface BjPartyState extends Record<string, unknown> {
   dealerRevealed: boolean;
   seats: BjPartySeat[];
   turnIdx: number;
+  turnStartedAt: number;
   phase: 'player_turns' | 'round_over';
   banner: string;
+}
+
+function bjCardVal(c: PlayingCard): number {
+  if (c.rank === 14) return 11;
+  if (c.rank >= 10) return 10;
+  return c.rank;
 }
 
 function evalBjHand(cards: PlayingCard[]): { total: number; isSoft: boolean; isNatural: boolean; label: string } {
@@ -655,6 +666,7 @@ function createBjRound(
     dealerRevealed: firstPlaying < 0,
     seats,
     turnIdx: firstPlaying >= 0 ? firstPlaying : 0,
+    turnStartedAt: Date.now(),
     phase: firstPlaying >= 0 ? 'player_turns' : 'round_over',
     banner: `Round ${round} · Beat the Common Dealer (Hits Soft 17). First to 3 wins!`,
   };
@@ -670,6 +682,17 @@ const BjPartyView: React.FC<{
 }> = ({ players, myIdx, isHost, state, finished, onCommit }) => {
   const isMyTurn = state.phase === 'player_turns' && state.turnIdx === myIdx && !finished;
   const mySeat = state.seats[myIdx];
+  const [secondsLeft, setSecondsLeft] = useState(BJ_PARTY_TURN_SEC);
+
+  const pickBestSeatEval = (seat: BjPartySeat) => {
+    const eA = evalBjHand(seat.hand);
+    if (!seat.splitHand || seat.splitHand.length === 0) return eA;
+    const eB = evalBjHand(seat.splitHand);
+    if (eA.total > 21 && eB.total > 21) return eA;
+    if (eA.total > 21) return eB;
+    if (eB.total > 21) return eA;
+    return eB.total > eA.total ? eB : eA;
+  };
 
   const resolveRoundWithDealer = (workingDeck: PlayingCard[], seats: BjPartySeat[]) => {
     const dHand = [...state.dealerHand];
@@ -688,10 +711,10 @@ const BjPartyView: React.FC<{
     const dEval = evalBjHand(dHand);
     const dealerBust = dEval.total > 21;
 
-    // Score each player who beat the Dealer
+    // Score each player who beat the Dealer (best valid hand if split)
     const qualifying: { idx: number; scoreKey: number }[] = [];
     seats.forEach((s, idx) => {
-      const ev = evalBjHand(s.hand);
+      const ev = pickBestSeatEval(s);
       if (ev.total > 21) return;
       const beatsDealer =
         dealerBust ||
@@ -752,6 +775,7 @@ const BjPartyView: React.FC<{
         deck: nextDeck,
         seats: nextSeats,
         turnIdx: nextPlaying,
+        turnStartedAt: Date.now(),
         banner: `${players[nextPlaying].displayName}'s turn!`,
       });
     } else {
@@ -759,47 +783,108 @@ const BjPartyView: React.FC<{
     }
   };
 
-  const handleAction = (action: 'hit' | 'stand' | 'double') => {
+  const finishMySubHand = (nextDeck: PlayingCard[], nextSeats: BjPartySeat[], subStatus: 'stood' | 'bust') => {
+    const seat = nextSeats[myIdx];
+    if (seat.splitHand && (seat.activeSubHand ?? 0) === 0) {
+      seat.activeSubHand = 1;
+      onCommit({
+        ...state,
+        deck: nextDeck,
+        seats: nextSeats,
+        turnStartedAt: Date.now(),
+        banner: `${players[myIdx].displayName} playing Split Hand 2!`,
+      });
+      return;
+    }
+    const best = pickBestSeatEval(seat);
+    seat.status = best.total > 21 ? 'bust' : subStatus === 'bust' && !seat.splitHand ? 'bust' : 'stood';
+    advanceOrFinish(nextDeck, nextSeats);
+  };
+
+  const handleAction = (action: 'hit' | 'stand' | 'double' | 'split') => {
     if (!isMyTurn || !mySeat) return;
     sound.card();
     const nextDeck = [...state.deck];
-    const nextSeats = state.seats.map((s) => ({ ...s, hand: [...s.hand] }));
+    const nextSeats = state.seats.map((s) => ({
+      ...s,
+      hand: [...s.hand],
+      splitHand: s.splitHand ? [...s.splitHand] : null,
+    }));
     const seat = nextSeats[myIdx];
 
-    if (action === 'stand') {
-      seat.status = 'stood';
-      advanceOrFinish(nextDeck, nextSeats);
+    if (action === 'split') {
+      if (seat.splitHand || seat.hand.length !== 2 || bjCardVal(seat.hand[0]) !== bjCardVal(seat.hand[1])) return;
+      const d1 = nextDeck.pop();
+      const d2 = nextDeck.pop();
+      if (!d1 || !d2) return;
+      seat.splitHand = [seat.hand[1], d2];
+      seat.hand = [seat.hand[0], d1];
+      seat.activeSubHand = 0;
+      onCommit({
+        ...state,
+        deck: nextDeck,
+        seats: nextSeats,
+        turnStartedAt: Date.now(),
+        banner: `${players[myIdx].displayName} split their pair!`,
+      });
       return;
     }
 
+    if (action === 'stand') {
+      finishMySubHand(nextDeck, nextSeats, 'stood');
+      return;
+    }
+
+    const playingSplit = Boolean(seat.splitHand) && (seat.activeSubHand ?? 0) === 1;
     const card = nextDeck.pop();
-    if (card) seat.hand.push(card);
-    const ev = evalBjHand(seat.hand);
+    if (card) {
+      if (playingSplit && seat.splitHand) seat.splitHand.push(card);
+      else seat.hand.push(card);
+    }
+    const activeCards = playingSplit && seat.splitHand ? seat.splitHand : seat.hand;
+    const ev = evalBjHand(activeCards);
 
     if (action === 'double') {
       seat.doubledThisRound = true;
       seat.doubleUsedInMatch = true;
-      seat.status = ev.total > 21 ? 'bust' : 'stood';
-      advanceOrFinish(nextDeck, nextSeats);
+      finishMySubHand(nextDeck, nextSeats, ev.total > 21 ? 'bust' : 'stood');
       return;
     }
 
     // HIT
     if (ev.total > 21) {
-      seat.status = 'bust';
-      advanceOrFinish(nextDeck, nextSeats);
+      finishMySubHand(nextDeck, nextSeats, 'bust');
     } else if (ev.total === 21) {
-      seat.status = 'stood';
-      advanceOrFinish(nextDeck, nextSeats);
+      finishMySubHand(nextDeck, nextSeats, 'stood');
     } else {
       onCommit({
         ...state,
         deck: nextDeck,
         seats: nextSeats,
+        turnStartedAt: Date.now(),
         banner: `${players[myIdx].displayName} hit (${ev.label}).`,
       });
     }
   };
+
+  // 10-second turn countdown (auto-Stand on expiry)
+  useEffect(() => {
+    if (state.phase !== 'player_turns' || finished) {
+      setSecondsLeft(BJ_PARTY_TURN_SEC);
+      return;
+    }
+    const tick = () => {
+      const elapsed = Math.floor((Date.now() - (state.turnStartedAt || Date.now())) / 1000);
+      const rem = Math.max(0, BJ_PARTY_TURN_SEC - elapsed);
+      setSecondsLeft(rem);
+      if (rem === 0 && isMyTurn) {
+        handleAction('stand');
+      }
+    };
+    tick();
+    const id = window.setInterval(tick, 400);
+    return () => window.clearInterval(id);
+  }, [state.turnStartedAt, state.turnIdx, state.phase, isMyTurn, finished]);
 
   const handleNextRound = () => {
     if (!isHost || finished) return;
@@ -856,6 +941,20 @@ const BjPartyView: React.FC<{
           <span style={{ color: 'var(--ink-2)' }}>Best of 5 (First to 3)</span>
           <span style={{ color: 'var(--ink-3)' }}>·</span>
           <span style={{ color: 'var(--success)' }}>{players.length} Seats</span>
+          {state.phase === 'player_turns' && !finished && (
+            <>
+              <span style={{ color: 'var(--ink-3)' }}>·</span>
+              <span
+                className="mono"
+                style={{
+                  color: secondsLeft <= 4 ? 'var(--danger)' : 'var(--accent)',
+                  fontWeight: 800,
+                }}
+              >
+                ⏱ {secondsLeft}s
+              </span>
+            </>
+          )}
         </div>
 
         {/* Common Dealer Zone */}
@@ -1068,22 +1167,51 @@ const BjPartyView: React.FC<{
                 </div>
               </div>
 
-              {/* Overlapped Cards (~32% overlap, identical to 1v1) */}
-              <div
-                style={{
-                  display: 'flex',
-                  justifyContent: 'center',
-                  alignItems: 'center',
-                  minHeight: 98,
-                  paddingLeft: seat.hand.length > 1 ? 22 : 0,
-                }}
-              >
-                {seat.hand.map((card, ci) => (
-                  <div key={`${card.id}-${ci}`} style={{ marginLeft: ci === 0 ? 0 : -24, zIndex: ci + 1 }}>
-                    <CardView card={card} />
+              {/* Overlapped Cards (~32% overlap, supports Split Hands!) */}
+              {seat.splitHand ? (
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <div style={{ padding: 6, borderRadius: 10, border: isActive && (seat.activeSubHand ?? 0) === 0 ? '1.5px solid var(--accent)' : '1px solid var(--border)', textAlign: 'center' }}>
+                    <div className="mono" style={{ fontSize: '0.68rem', color: 'var(--ink-3)', marginBottom: 4 }}>
+                      H1 · {evalBjHand(seat.hand).label}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'center', paddingLeft: seat.hand.length > 1 ? 18 : 0 }}>
+                      {seat.hand.map((card, ci) => (
+                        <div key={`${card.id}-${ci}`} style={{ marginLeft: ci === 0 ? 0 : -24, zIndex: ci + 1 }}>
+                          <CardView card={card} />
+                        </div>
+                      ))}
+                    </div>
                   </div>
-                ))}
-              </div>
+                  <div style={{ padding: 6, borderRadius: 10, border: isActive && seat.activeSubHand === 1 ? '1.5px solid var(--accent)' : '1px solid var(--border)', textAlign: 'center' }}>
+                    <div className="mono" style={{ fontSize: '0.68rem', color: 'var(--ink-3)', marginBottom: 4 }}>
+                      H2 · {evalBjHand(seat.splitHand).label}
+                    </div>
+                    <div style={{ display: 'flex', justifyContent: 'center', paddingLeft: seat.splitHand.length > 1 ? 18 : 0 }}>
+                      {seat.splitHand.map((card, ci) => (
+                        <div key={`${card.id}-${ci}`} style={{ marginLeft: ci === 0 ? 0 : -24, zIndex: ci + 1 }}>
+                          <CardView card={card} />
+                        </div>
+                      ))}
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                <div
+                  style={{
+                    display: 'flex',
+                    justifyContent: 'center',
+                    alignItems: 'center',
+                    minHeight: 98,
+                    paddingLeft: seat.hand.length > 1 ? 22 : 0,
+                  }}
+                >
+                  {seat.hand.map((card, ci) => (
+                    <div key={`${card.id}-${ci}`} style={{ marginLeft: ci === 0 ? 0 : -24, zIndex: ci + 1 }}>
+                      <CardView card={card} />
+                    </div>
+                  ))}
+                </div>
+              )}
 
               {/* Action Buttons under YOUR seat */}
               {isMe ? (
@@ -1113,6 +1241,20 @@ const BjPartyView: React.FC<{
                   >
                     DOUBLE 2x
                   </button>
+                  {isActive &&
+                    !seat.splitHand &&
+                    seat.hand.length === 2 &&
+                    bjCardVal(seat.hand[0]) === bjCardVal(seat.hand[1]) && (
+                      <button
+                        type="button"
+                        className="btn btn-secondary btn-sm"
+                        style={{ borderColor: '#FACC15', color: '#FACC15' }}
+                        onClick={() => handleAction('split')}
+                        title="Split pair into 2 hands"
+                      >
+                        SPLIT
+                      </button>
+                    )}
                 </div>
               ) : (
                 <div style={{ height: 32, display: 'grid', placeItems: 'center', fontSize: '0.76rem', color: 'var(--ink-3)' }}>

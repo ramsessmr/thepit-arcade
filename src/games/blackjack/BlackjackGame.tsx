@@ -4,7 +4,7 @@ import { defineGameModule, type GameComponentProps } from '../../core/types';
 import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
-const TURN_SECONDS = 15;
+const TURN_SECONDS = 10;
 const TARGET_WINS = 3;
 
 type PlayerHandStatus = 'waiting' | 'thinking' | 'stood' | 'bust';
@@ -17,6 +17,8 @@ interface BlackjackPvpState extends Record<string, unknown> {
   doubledThisHand: [boolean, boolean];
   deck: PlayingCard[];
   hands: [PlayingCard[], PlayingCard[]];
+  splitHands?: [PlayingCard[] | null, PlayingCard[] | null];
+  activeSubHand?: [0 | 1, 0 | 1];
   dealerHand: PlayingCard[];
   statuses: [PlayerHandStatus, PlayerHandStatus];
   turnSeat: 0 | 1 | -1;
@@ -94,6 +96,8 @@ function createDealtRound(
     doubledThisHand: [false, false],
     deck: rest,
     hands: [h0, h1],
+    splitHands: [null, null],
+    activeSubHand: [0, 0],
     dealerHand: dealer,
     statuses,
     turnSeat: starterSeat,
@@ -124,8 +128,17 @@ function resolveDealerAndScore(
   }
 
   const dEval = evalBlackjack(dealer);
-  const e0 = evalBlackjack(s.hands[0]);
-  const e1 = evalBlackjack(s.hands[1]);
+  const pickBestEval = (primary: PlayingCard[], split?: PlayingCard[] | null) => {
+    const eA = evalBlackjack(primary);
+    if (!split || split.length === 0) return eA;
+    const eB = evalBlackjack(split);
+    if (eA.isBust && eB.isBust) return eA;
+    if (eA.isBust) return eB;
+    if (eB.isBust) return eA;
+    return eB.total > eA.total ? eB : eA;
+  };
+  const e0 = pickBestEval(s.hands[0], s.splitHands?.[0]);
+  const e1 = pickBestEval(s.hands[1], s.splitHands?.[1]);
 
   // Natural Blackjack (2-card 21) beats a non-natural 21!
   const beatsDealer = (e: ReturnType<typeof evalBlackjack>) => {
@@ -343,10 +356,35 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     }
   };
 
+  const finishCurrentSubHand = (
+    baseState: BlackjackPvpState,
+    seat: 0 | 1,
+    subStatus: 'stood' | 'bust'
+  ) => {
+    const hasSplit = Boolean(baseState.splitHands?.[seat]);
+    const subIdx = baseState.activeSubHand?.[seat] ?? 0;
+    if (hasSplit && subIdx === 0) {
+      const nextSub: [0 | 1, 0 | 1] = [
+        seat === 0 ? 1 : baseState.activeSubHand?.[0] ?? 0,
+        seat === 1 ? 1 : baseState.activeSubHand?.[1] ?? 0,
+      ];
+      void commitState({
+        ...baseState,
+        activeSubHand: nextSub,
+        turnStartedAt: Date.now(),
+      });
+      return;
+    }
+    const primaryEval = evalBlackjack(baseState.hands[seat]);
+    const splitEval = baseState.splitHands?.[seat] ? evalBlackjack(baseState.splitHands[seat]!) : null;
+    const bothBust = primaryEval.isBust && (!splitEval || splitEval.isBust);
+    advanceAfterSeatFinishes(baseState, seat, bothBust ? 'bust' : subStatus === 'bust' && !hasSplit ? 'bust' : 'stood');
+  };
+
   const handleStand = () => {
     if (!state || !isMyTurn) return;
     sound.click();
-    advanceAfterSeatFinishes(state, mySeat, 'stood');
+    finishCurrentSubHand(state, mySeat, 'stood');
   };
 
   const handleHit = () => {
@@ -354,26 +392,69 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     sound.card();
     const drawn = state.deck[0];
     const nextDeck = state.deck.slice(1);
-    const nextMyHand = [...state.hands[mySeat], drawn];
-    const nextHands: [PlayingCard[], PlayingCard[]] =
-      mySeat === 0 ? [nextMyHand, state.hands[1]] : [state.hands[0], nextMyHand];
-    const ev = evalBlackjack(nextMyHand);
+    const subIdx = state.activeSubHand?.[mySeat] ?? 0;
+    const isPlayingSplit = Boolean(state.splitHands?.[mySeat]) && subIdx === 1;
 
+    let nextHands = state.hands;
+    let nextSplitHands: [PlayingCard[] | null, PlayingCard[] | null] = [
+      state.splitHands?.[0] ?? null,
+      state.splitHands?.[1] ?? null,
+    ];
+    let activeCards: PlayingCard[];
+
+    if (isPlayingSplit) {
+      activeCards = [...(nextSplitHands[mySeat] || []), drawn];
+      nextSplitHands = mySeat === 0 ? [activeCards, nextSplitHands[1]] : [nextSplitHands[0], activeCards];
+    } else {
+      activeCards = [...state.hands[mySeat], drawn];
+      nextHands = mySeat === 0 ? [activeCards, state.hands[1]] : [state.hands[0], activeCards];
+    }
+
+    const ev = evalBlackjack(activeCards);
     const updated: BlackjackPvpState = {
       ...state,
       deck: nextDeck,
       hands: nextHands,
+      splitHands: nextSplitHands,
       turnStartedAt: Date.now(),
     };
 
     if (ev.isBust) {
       sound.error();
-      advanceAfterSeatFinishes(updated, mySeat, 'bust');
+      finishCurrentSubHand(updated, mySeat, 'bust');
     } else if (ev.total === 21) {
-      advanceAfterSeatFinishes(updated, mySeat, 'stood');
+      finishCurrentSubHand(updated, mySeat, 'stood');
     } else {
       void commitState(updated);
     }
+  };
+
+  const handleSplit = () => {
+    if (!state || !isMyTurn || state.splitHands?.[mySeat] || state.deck.length < 2) return;
+    const hand = state.hands[mySeat];
+    if (hand.length !== 2 || cardPipValue(hand[0]) !== cardPipValue(hand[1])) return;
+    sound.rollSelect();
+    const [d1, d2, ...rest] = state.deck;
+    const handA = [hand[0], d1];
+    const handB = [hand[1], d2];
+    const nextHands: [PlayingCard[], PlayingCard[]] =
+      mySeat === 0 ? [handA, state.hands[1]] : [state.hands[0], handA];
+    const nextSplits: [PlayingCard[] | null, PlayingCard[] | null] = [
+      mySeat === 0 ? handB : state.splitHands?.[0] ?? null,
+      mySeat === 1 ? handB : state.splitHands?.[1] ?? null,
+    ];
+    const nextSub: [0 | 1, 0 | 1] = [
+      mySeat === 0 ? 0 : state.activeSubHand?.[0] ?? 0,
+      mySeat === 1 ? 0 : state.activeSubHand?.[1] ?? 0,
+    ];
+    void commitState({
+      ...state,
+      deck: rest,
+      hands: nextHands,
+      splitHands: nextSplits,
+      activeSubHand: nextSub,
+      turnStartedAt: Date.now(),
+    });
   };
 
   const handleDouble = () => {
@@ -381,24 +462,39 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     sound.rollSelect();
     const drawn = state.deck[0];
     const nextDeck = state.deck.slice(1);
-    const nextMyHand = [...state.hands[mySeat], drawn];
-    const nextHands: [PlayingCard[], PlayingCard[]] =
-      mySeat === 0 ? [nextMyHand, state.hands[1]] : [state.hands[0], nextMyHand];
+    const subIdx = state.activeSubHand?.[mySeat] ?? 0;
+    const isPlayingSplit = Boolean(state.splitHands?.[mySeat]) && subIdx === 1;
+
+    let nextHands = state.hands;
+    let nextSplitHands: [PlayingCard[] | null, PlayingCard[] | null] = [
+      state.splitHands?.[0] ?? null,
+      state.splitHands?.[1] ?? null,
+    ];
+    let activeCards: PlayingCard[];
+    if (isPlayingSplit) {
+      activeCards = [...(nextSplitHands[mySeat] || []), drawn];
+      nextSplitHands = mySeat === 0 ? [activeCards, nextSplitHands[1]] : [nextSplitHands[0], activeCards];
+    } else {
+      activeCards = [...state.hands[mySeat], drawn];
+      nextHands = mySeat === 0 ? [activeCards, state.hands[1]] : [state.hands[0], activeCards];
+    }
+
     const nextDoubleUsed: [boolean, boolean] = [...state.doubleUsed] as [boolean, boolean];
     nextDoubleUsed[mySeat] = true;
     const nextDoubledThisHand: [boolean, boolean] = [...state.doubledThisHand] as [boolean, boolean];
     nextDoubledThisHand[mySeat] = true;
 
-    const ev = evalBlackjack(nextMyHand);
+    const ev = evalBlackjack(activeCards);
     const updated: BlackjackPvpState = {
       ...state,
       deck: nextDeck,
       hands: nextHands,
+      splitHands: nextSplitHands,
       doubleUsed: nextDoubleUsed,
       doubledThisHand: nextDoubledThisHand,
     };
 
-    advanceAfterSeatFinishes(updated, mySeat, ev.isBust ? 'bust' : 'stood');
+    finishCurrentSubHand(updated, mySeat, ev.isBust ? 'bust' : 'stood');
   };
 
   const handleNextHand = () => {
@@ -442,7 +538,11 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
 
   const myHand = state.hands[mySeat];
   const oppHand = state.hands[oppSeat];
+  const mySplitHand = state.splitHands?.[mySeat] ?? null;
+  const oppSplitHand = state.splitHands?.[oppSeat] ?? null;
+  const mySubIdx = state.activeSubHand?.[mySeat] ?? 0;
   const myEval = evalBlackjack(myHand);
+  const mySplitEval = mySplitHand ? evalBlackjack(mySplitHand) : null;
   const oppEval = evalBlackjack(oppHand);
   const myScore = state.scores[mySeat];
   const oppScore = state.scores[oppSeat];
@@ -451,6 +551,11 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const myDoubled = state.doubledThisHand[mySeat];
   const oppDoubled = state.doubledThisHand[oppSeat];
   const canDouble = isMyTurn && !state.doubleUsed[mySeat];
+  const canSplit =
+    isMyTurn &&
+    !mySplitHand &&
+    myHand.length === 2 &&
+    cardPipValue(myHand[0]) === cardPipValue(myHand[1]);
 
   const centerStatusText =
     state.phase === 'dealer_reveal'
@@ -702,10 +807,27 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             </div>
           </div>
 
-          {renderOverlappedHand(myHand, true)}
+          {mySplitHand ? (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
+              <div style={{ padding: 8, borderRadius: 10, border: isMyTurn && mySubIdx === 0 ? '1.5px solid var(--accent)' : '1px solid var(--border)', textAlign: 'center' }}>
+                <div className="mono" style={{ fontSize: '0.72rem', color: isMyTurn && mySubIdx === 0 ? 'var(--accent)' : 'var(--ink-3)', marginBottom: 4 }}>
+                  Hand 1 · {myEval.label}
+                </div>
+                {renderOverlappedHand(myHand, false)}
+              </div>
+              <div style={{ padding: 8, borderRadius: 10, border: isMyTurn && mySubIdx === 1 ? '1.5px solid var(--accent)' : '1px solid var(--border)', textAlign: 'center' }}>
+                <div className="mono" style={{ fontSize: '0.72rem', color: isMyTurn && mySubIdx === 1 ? 'var(--accent)' : 'var(--ink-3)', marginBottom: 4 }}>
+                  Hand 2 · {mySplitEval?.label}
+                </div>
+                {renderOverlappedHand(mySplitHand, false)}
+              </div>
+            </div>
+          ) : (
+            renderOverlappedHand(myHand, true)
+          )}
 
-          {/* HIT / STAND / DOUBLE directly under your hand */}
-          <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 8 }}>
+          {/* HIT / STAND / DOUBLE / SPLIT directly under your hand */}
+          <div style={{ display: 'grid', gridTemplateColumns: canSplit ? 'repeat(4, 1fr)' : 'repeat(3, 1fr)', gap: 8 }}>
             <button
               type="button"
               className="btn btn-primary"
@@ -735,6 +857,17 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             >
               {state.doubleUsed[mySeat] ? '2x Used' : 'DOUBLE 2x'}
             </button>
+            {canSplit && (
+              <button
+                type="button"
+                className="btn btn-secondary"
+                onClick={handleSplit}
+                style={{ borderColor: '#FACC15', color: '#FACC15' }}
+                title="Split pair into 2 hands — your best valid hand scores!"
+              >
+                SPLIT
+              </button>
+            )}
           </div>
         </div>
 
@@ -802,7 +935,14 @@ const BlackjackGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
             </div>
           </div>
 
-          {renderOverlappedHand(oppHand, false)}
+          {oppSplitHand ? (
+            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+              {renderOverlappedHand(oppHand, false)}
+              {renderOverlappedHand(oppSplitHand, false)}
+            </div>
+          ) : (
+            renderOverlappedHand(oppHand, false)
+          )}
 
           <div
             style={{
