@@ -55,7 +55,7 @@ interface HubProps {
   allAccounts: PlayerProfile[];
   cloudAccounts: PlayerProfile[];
   onLaunchGame: (game: GameModule) => void;
-  onMatchReady: (game: GameModule, opponent: MatchmakingOpponent | null) => void;
+  onMatchReady: (game: GameModule, opponent: MatchmakingOpponent, roomId: string) => void;
   onPlayRandomPreview: () => void;
   onStartDuel: (duel: ActiveDuelConfig) => void;
   onOpenDuelLobby: (inviteId: string) => void;
@@ -98,7 +98,7 @@ export const Hub: React.FC<HubProps> = ({
   const [reelIndex, setReelIndex] = useState<number>(GAMES.length + 0); // start on Chess centered
   const [reelNoTransition, setReelNoTransition] = useState(false);
   const [spinning, setSpinning] = useState(false);
-  const [mmPhase, setMmPhase] = useState<'idle' | 'searching' | 'found' | 'ai_fallback'>('idle');
+  const [mmPhase, setMmPhase] = useState<'idle' | 'searching' | 'found'>('idle');
   const [mmElapsed, setMmElapsed] = useState(0);
   const [mmOpponent, setMmOpponent] = useState<MatchmakingOpponent | null>(null);
   const [mmResolvedGame, setMmResolvedGame] = useState<GameModule | null>(null);
@@ -207,7 +207,7 @@ export const Hub: React.FC<HubProps> = ({
       });
     }, 240);
 
-    const finishWithOpponent = (opp: MatchmakingOpponent, matchedGameId?: string) => {
+    const finishWithOpponent = (opp: MatchmakingOpponent, matchedGameId?: string, roomId?: string) => {
       if (mmSettledRef.current) return;
       mmSettledRef.current = true;
       clearAllMmTimers();
@@ -218,44 +218,17 @@ export const Hub: React.FC<HubProps> = ({
       setMmPhase('found');
       landReelOnGame(target);
       sound.rollSelect();
+      const finalRoomId = roomId || `pit-${Date.now()}`;
       mmTimersRef.current.launch = window.setTimeout(() => {
         setMmPhase('idle');
         setSpinning(false);
-        onMatchReady(target, opp);
+        onMatchReady(target, opp, finalRoomId);
       }, 1350);
     };
 
-    const finishWithAiFallback = () => {
-      if (mmSettledRef.current) return;
-      mmSettledRef.current = true;
-      clearAllMmTimers();
-      if (mmQueueIdRef.current) {
-        void cancelMatchmakingQueue(mmQueueIdRef.current);
-        mmQueueIdRef.current = null;
-      }
-      const target = pickRandomGame();
-      setMmOpponent(null);
-      setMmResolvedGame(target);
-      setMmPhase('ai_fallback');
-      landReelOnGame(target);
-      sound.rollSelect();
-      mmTimersRef.current.launch = window.setTimeout(() => {
-        setMmPhase('idle');
-        setSpinning(false);
-        onMatchReady(target, null);
-      }, 1250);
-    };
-
-    // 1-second timer up to 15s
+    // 1-second elapsed timer (waits for a real player — zero AI bots)
     mmTimersRef.current.tick = window.setInterval(() => {
-      setMmElapsed((prev) => {
-        const next = prev + 1;
-        if (next >= 15) {
-          finishWithAiFallback();
-          return 15;
-        }
-        return next;
-      });
+      setMmElapsed((prev) => prev + 1);
     }, 1000);
 
     // Join global ELO-first matchmaking queue ('any')
@@ -263,7 +236,7 @@ export const Hub: React.FC<HubProps> = ({
     if (mmSettledRef.current) return;
 
     if (joinRes.ok && joinRes.matched && joinRes.opponent) {
-      finishWithOpponent(joinRes.opponent, joinRes.matchedGameId);
+      finishWithOpponent(joinRes.opponent, joinRes.matchedGameId, joinRes.roomId);
       return;
     }
 
@@ -273,7 +246,7 @@ export const Hub: React.FC<HubProps> = ({
         if (mmSettledRef.current || !mmQueueIdRef.current) return;
         const pollRes = await pollMatchmakingQueue(mmQueueIdRef.current);
         if (pollRes.ok && pollRes.matched && pollRes.opponent) {
-          finishWithOpponent(pollRes.opponent, pollRes.matchedGameId);
+          finishWithOpponent(pollRes.opponent, pollRes.matchedGameId, pollRes.roomId);
         }
       }, 1500);
     }
@@ -531,7 +504,7 @@ export const Hub: React.FC<HubProps> = ({
                       Searching player...
                     </h2>
                     <p className="hero-sub mono">
-                      00:{String(mmElapsed).padStart(2, '0')} / 00:15 · Matching by ELO ({profile.elo}) · Random game rolls on match
+                      {String(Math.floor(mmElapsed / 60)).padStart(2, '0')}:{String(mmElapsed % 60).padStart(2, '0')} · Live 1v1 PvP Queue · Matching by ELO ({profile.elo})
                     </p>
                   </>
                 ) : mmPhase === 'found' && mmOpponent && mmResolvedGame ? (
@@ -543,15 +516,6 @@ export const Hub: React.FC<HubProps> = ({
                       vs <strong>{mmOpponent.displayName}</strong>{' '}
                       <span className="mono" style={{ color: 'var(--accent)' }}>{mmOpponent.tag}</span>{' '}
                       ({mmOpponent.elo} ELO) · Rolling <strong>{mmResolvedGame.title}</strong>...
-                    </p>
-                  </>
-                ) : mmPhase === 'ai_fallback' && mmResolvedGame ? (
-                  <>
-                    <h2 className="hero-headline">
-                      No player found (15s)
-                    </h2>
-                    <p className="hero-sub">
-                      Launching <strong>{mmResolvedGame.title}</strong> vs <strong style={{ color: 'var(--accent)' }}>Pit AI</strong>...
                     </p>
                   </>
                 ) : (
@@ -608,7 +572,7 @@ export const Hub: React.FC<HubProps> = ({
                     className="btn btn-danger"
                     onClick={handleCancelInlineSearch}
                   >
-                    Cancel Search ({15 - mmElapsed}s)
+                    Cancel Search
                   </button>
                 ) : (
                   <button
@@ -618,11 +582,7 @@ export const Hub: React.FC<HubProps> = ({
                     onClick={() => void handleStartInlineMatchmaking()}
                   >
                     <Play size={16} fill="currentColor" />{' '}
-                    {mmPhase === 'found'
-                      ? 'Launching Match...'
-                      : mmPhase === 'ai_fallback'
-                      ? 'Starting Pit AI...'
-                      : 'Launch Match'}
+                    {mmPhase === 'found' ? 'Launching 1v1...' : 'Find 1v1 Match'}
                   </button>
                 )}
                 {mmPhase === 'idle' && (

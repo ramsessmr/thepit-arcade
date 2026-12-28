@@ -1,6 +1,7 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef } from 'react';
 import { CardView, createDeck, type PlayingCard, rankLabel } from '../../core/cards';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
+import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
 interface EvaluatedHand {
@@ -172,328 +173,266 @@ const STARTING_CHIPS = 1000;
 const SMALL_BLIND = 20;
 const BIG_BLIND = 40;
 
-const PokerGame: React.FC<GameComponentProps> = ({ onFinish }) => {
-  const [playerChips, setPlayerChips] = useState(STARTING_CHIPS);
-  const [aiChips, setAiChips] = useState(STARTING_CHIPS);
-  const [handNum, setHandNum] = useState(1);
-  const [dealerIsPlayer, setDealerIsPlayer] = useState(true);
+interface PokerPvpState extends Record<string, unknown> {
+  chips: [number, number];
+  handNum: number;
+  dealerSeat: 0 | 1;
+  deck: PlayingCard[];
+  holes: [PlayingCard[], PlayingCard[]];
+  community: PlayingCard[];
+  street: Street;
+  pot: number;
+  bets: [number, number];
+  turnSeat: 0 | 1 | -1;
+  acted: [boolean, boolean];
+  message: string;
+  showdownInfo: string | null;
+}
 
-  const [deck, setDeck] = useState<PlayingCard[]>([]);
-  const [playerHole, setPlayerHole] = useState<PlayingCard[]>([]);
-  const [aiHole, setAiHole] = useState<PlayingCard[]>([]);
-  const [community, setCommunity] = useState<PlayingCard[]>([]);
+function createDealtHand(
+  chips: [number, number],
+  dealerSeat: 0 | 1,
+  handNum: number
+): PokerPvpState {
+  const freshDeck = createDeck(true);
+  const h0 = [freshDeck[0], freshDeck[1]];
+  const h1 = [freshDeck[2], freshDeck[3]];
+  const rest = freshDeck.slice(4);
 
-  const [street, setStreet] = useState<Street>('preflop');
-  const [pot, setPot] = useState(0);
-  const [playerBet, setPlayerBet] = useState(0);
-  const [aiBet, setAiBet] = useState(0);
-  const [turn, setTurn] = useState<'player' | 'ai' | 'done'>('player');
-  const [actedThisStreet, setActedThisStreet] = useState<{ player: boolean; ai: boolean }>({
-    player: false,
-    ai: false,
-  });
-  const [message, setMessage] = useState('Welcome to Heads-Up Hold\'em!');
-  const [showdownInfo, setShowdownInfo] = useState<string | null>(null);
+  const b0 = Math.min(chips[0], dealerSeat === 0 ? SMALL_BLIND : BIG_BLIND);
+  const b1 = Math.min(chips[1], dealerSeat === 1 ? SMALL_BLIND : BIG_BLIND);
+
+  return {
+    chips: [chips[0] - b0, chips[1] - b1],
+    handNum,
+    dealerSeat,
+    deck: rest,
+    holes: [h0, h1],
+    community: [],
+    street: 'preflop',
+    pot: b0 + b1,
+    bets: [b0, b1],
+    turnSeat: dealerSeat,
+    acted: [false, false],
+    message: `Hand #${handNum} · Blinds $${SMALL_BLIND}/$${BIG_BLIND}.`,
+    showdownInfo: null,
+  };
+}
+
+const PokerGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
+  const { state, ready, remoteFinish, commitState } = usePvpState<PokerPvpState>(pvp, () =>
+    createDealtHand([STARTING_CHIPS, STARTING_CHIPS], 0, 1)
+  );
+
   const finishedRef = useRef(false);
+  const mySeat = pvp.mySeat;
+  const oppSeat: 0 | 1 = mySeat === 0 ? 1 : 0;
 
-  const finishOnce = (outcome: 'win' | 'loss', reason: string, details?: string) => {
+  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string, details?: string) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
     onFinish({ outcome, reason, details });
   };
 
-  const startNewHand = (pChips: number, aChips: number, pIsDealer: boolean, nextHandNum: number) => {
-    if (pChips <= 0) {
-      finishOnce('loss', 'You busted out of chips.', `Played ${nextHandNum - 1} hands`);
-      return;
-    }
-    if (aChips <= 0) {
-      finishOnce('win', 'You won all of the AI\'s chips!', `Played ${nextHandNum - 1} hands`);
-      return;
-    }
-
-    const freshDeck = createDeck(true);
-    const pHole = [freshDeck[0], freshDeck[1]];
-    const aHole = [freshDeck[2], freshDeck[3]];
-    const rest = freshDeck.slice(4);
-
-    const pBlind = Math.min(pChips, pIsDealer ? SMALL_BLIND : BIG_BLIND);
-    const aBlind = Math.min(aChips, pIsDealer ? BIG_BLIND : SMALL_BLIND);
-
-    sound.card();
-    setDeck(rest);
-    setPlayerHole(pHole);
-    setAiHole(aHole);
-    setCommunity([]);
-    setPlayerChips(pChips - pBlind);
-    setAiChips(aChips - aBlind);
-    setPlayerBet(pBlind);
-    setAiBet(aBlind);
-    setPot(pBlind + aBlind);
-    setStreet('preflop');
-    setHandNum(nextHandNum);
-    setDealerIsPlayer(pIsDealer);
-    setShowdownInfo(null);
-    setActedThisStreet({ player: false, ai: false });
-
-    const firstToAct = pIsDealer ? 'player' : 'ai';
-    setTurn(firstToAct);
-    setMessage(
-      `Hand #${nextHandNum} · Blinds $${SMALL_BLIND}/$${BIG_BLIND}. ${
-        firstToAct === 'player' ? 'Your action!' : 'AI to act...'
-      }`
-    );
-  };
-
   useEffect(() => {
-    startNewHand(STARTING_CHIPS, STARTING_CHIPS, true, 1);
-  }, []);
+    if (!remoteFinish || finishedRef.current) return;
+    if (remoteFinish.winnerId === null) finishOnce('draw', remoteFinish.reason);
+    else if (remoteFinish.winnerId === pvp.myId) finishOnce('win', remoteFinish.reason);
+    else finishOnce('loss', remoteFinish.reason);
+  }, [remoteFinish, pvp.myId]);
 
-  const resolveShowdown = (
-    pHole: PlayingCard[],
-    aHole: PlayingCard[],
-    board: PlayingCard[],
-    currentPot: number,
-    pChips: number,
-    aChips: number
-  ) => {
-    const pEval = evaluateBestHand([...pHole, ...board]);
-    const aEval = evaluateBestHand([...aHole, ...board]);
-    const cmp = compareHands(pEval, aEval);
+  if (!ready || !state) {
+    return (
+      <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
+        Syncing live 1v1 Texas Hold&apos;em table with {pvp.opponentName}...
+      </div>
+    );
+  }
 
-    let nextP = pChips;
-    let nextA = aChips;
+  const isMyTurn = state.turnSeat === mySeat && state.street !== 'showdown' && !finishedRef.current;
+
+  const resolveShowdownState = (s: PokerPvpState): { next: PokerPvpState; winnerSeat?: 0 | 1 } => {
+    const e0 = evaluateBestHand([...s.holes[0], ...s.community]);
+    const e1 = evaluateBestHand([...s.holes[1], ...s.community]);
+    const cmp = compareHands(e0, e1);
+
+    const nextChips: [number, number] = [...s.chips] as [number, number];
     let summary = '';
 
     if (cmp > 0) {
-      nextP += currentPot;
-      summary = `You win $${currentPot} with ${pEval.label} (AI had ${aEval.label})`;
-      sound.win();
+      nextChips[0] += s.pot;
+      summary = `Seat 1 wins $${s.pot} with ${e0.label} (vs ${e1.label})`;
     } else if (cmp < 0) {
-      nextA += currentPot;
-      summary = `AI wins $${currentPot} with ${aEval.label} (You had ${pEval.label})`;
-      sound.lose();
+      nextChips[1] += s.pot;
+      summary = `Seat 2 wins $${s.pot} with ${e1.label} (vs ${e0.label})`;
     } else {
-      const half = Math.floor(currentPot / 2);
-      nextP += half;
-      nextA += currentPot - half;
-      summary = `Split Pot ($${currentPot}) — both have ${pEval.label}`;
-      sound.draw();
+      const half = Math.floor(s.pot / 2);
+      nextChips[0] += half;
+      nextChips[1] += s.pot - half;
+      summary = `Split Pot ($${s.pot}) — both have ${e0.label}`;
     }
 
-    setPlayerChips(nextP);
-    setAiChips(nextA);
-    setStreet('showdown');
-    setTurn('done');
-    setShowdownInfo(summary);
-    setMessage(summary);
+    const next: PokerPvpState = {
+      ...s,
+      chips: nextChips,
+      street: 'showdown',
+      turnSeat: -1,
+      showdownInfo: summary,
+      message: summary,
+    };
 
-    if (nextP <= 0) {
-      window.setTimeout(() => finishOnce('loss', 'You busted out at showdown!', summary), 1100);
-    } else if (nextA <= 0) {
-      window.setTimeout(() => finishOnce('win', 'You busted the AI at showdown!', summary), 1100);
+    const winnerSeat = nextChips[0] <= 0 ? 1 : nextChips[1] <= 0 ? 0 : undefined;
+    return { next, winnerSeat };
+  };
+
+  const advanceStreetState = (s: PokerPvpState): { next: PokerPvpState; winnerSeat?: 0 | 1 } => {
+    let working = { ...s };
+
+    while (true) {
+      if (working.street === 'river') {
+        return resolveShowdownState(working);
+      }
+      const addCount = working.street === 'preflop' ? 3 : 1;
+      const nextStreet: Street =
+        working.street === 'preflop'
+          ? 'flop'
+          : working.street === 'flop'
+          ? 'turn'
+          : 'river';
+      const dealt = working.deck.slice(0, addCount);
+      working = {
+        ...working,
+        deck: working.deck.slice(addCount),
+        community: [...working.community, ...dealt],
+        street: nextStreet,
+        bets: [0, 0],
+        acted: [false, false],
+        turnSeat: working.dealerSeat === 0 ? 1 : 0,
+        message: `${nextStreet.toUpperCase()} dealt.`,
+      };
+
+      // If either player is all-in, run out remaining streets straight to showdown
+      if (working.chips[0] === 0 || working.chips[1] === 0) {
+        continue;
+      }
+      return { next: working };
     }
   };
 
-  const advanceStreet = (
-    curStreet: Street,
-    curDeck: PlayingCard[],
-    curCommunity: PlayingCard[],
-    curPot: number,
-    pChips: number,
-    aChips: number
-  ) => {
-    sound.card();
-    if (curStreet === 'river') {
-      resolveShowdown(playerHole, aiHole, curCommunity, curPot, pChips, aChips);
-      return;
-    }
-
-    let addCount = 1;
-    let nextStreet: Street = 'turn';
-    if (curStreet === 'preflop') {
-      addCount = 3;
-      nextStreet = 'flop';
-    } else if (curStreet === 'flop') {
-      addCount = 1;
-      nextStreet = 'turn';
-    } else if (curStreet === 'turn') {
-      addCount = 1;
-      nextStreet = 'river';
-    }
-
-    const dealt = curDeck.slice(0, addCount);
-    const nextDeck = curDeck.slice(addCount);
-    const nextBoard = [...curCommunity, ...dealt];
-
-    setDeck(nextDeck);
-    setCommunity(nextBoard);
-    setStreet(nextStreet);
-    setPlayerBet(0);
-    setAiBet(0);
-    setActedThisStreet({ player: false, ai: false });
-
-    // If either player is all-in, run out the remaining board automatically
-    if (pChips === 0 || aChips === 0) {
-      window.setTimeout(() => {
-        advanceStreet(nextStreet, nextDeck, nextBoard, curPot, pChips, aChips);
-      }, 650);
-      return;
-    }
-
-    // Post-flop: non-dealer acts first
-    const nextActor = dealerIsPlayer ? 'ai' : 'player';
-    setTurn(nextActor);
-    setMessage(`${nextStreet.toUpperCase()} dealt. ${nextActor === 'player' ? 'Your action!' : 'AI to act...'}`);
-  };
-
-  const handlePlayerAction = (action: 'fold' | 'call' | 'raise', raiseBy = BIG_BLIND) => {
-    if (turn !== 'player' || street === 'showdown' || finishedRef.current) return;
+  const handleAction = (action: 'fold' | 'call' | 'raise', raiseBy = BIG_BLIND) => {
+    if (!isMyTurn) return;
 
     if (action === 'fold') {
       sound.lose();
-      const nextA = aiChips + pot;
-      setAiChips(nextA);
-      setStreet('showdown');
-      setTurn('done');
-      const msg = `You folded. AI takes $${pot}.`;
-      setShowdownInfo(msg);
-      setMessage(msg);
-      if (playerChips <= 0) {
-        window.setTimeout(() => finishOnce('loss', 'You ran out of chips.'), 900);
+      const nextChips: [number, number] = [...state.chips] as [number, number];
+      nextChips[oppSeat] += state.pot;
+      const msg = `${pvp.myName} folded. ${pvp.opponentName} takes $${state.pot}.`;
+      const nextState: PokerPvpState = {
+        ...state,
+        chips: nextChips,
+        street: 'showdown',
+        turnSeat: -1,
+        showdownInfo: msg,
+        message: msg,
+      };
+      if (nextChips[mySeat] <= 0) {
+        void commitState(nextState, { winnerSeat: oppSeat, reason: `${pvp.myName} busted out of chips.` });
+        finishOnce('loss', 'You busted out of chips.');
+      } else {
+        void commitState(nextState);
       }
       return;
     }
 
-    const toCall = Math.max(0, aiBet - playerBet);
+    const toCall = Math.max(0, state.bets[oppSeat] - state.bets[mySeat]);
 
     if (action === 'call') {
-      const paid = Math.min(playerChips, toCall);
-      const nextPChips = playerChips - paid;
-      const nextPBet = playerBet + paid;
-      const nextPot = pot + paid;
-      const nextActed = { ...actedThisStreet, player: true };
+      const paid = Math.min(state.chips[mySeat], toCall);
+      const nextChips: [number, number] = [...state.chips] as [number, number];
+      const nextBets: [number, number] = [...state.bets] as [number, number];
+      const nextActed: [boolean, boolean] = [...state.acted] as [boolean, boolean];
+      nextChips[mySeat] -= paid;
+      nextBets[mySeat] += paid;
+      nextActed[mySeat] = true;
+      const nextPot = state.pot + paid;
 
       sound.click();
-      setPlayerChips(nextPChips);
-      setPlayerBet(nextPBet);
-      setPot(nextPot);
-      setActedThisStreet(nextActed);
+      const midState: PokerPvpState = {
+        ...state,
+        chips: nextChips,
+        bets: nextBets,
+        pot: nextPot,
+        acted: nextActed,
+        turnSeat: oppSeat,
+        message: paid === 0 ? `${pvp.myName} checked.` : `${pvp.myName} called $${paid}.`,
+      };
 
-      if (nextActed.ai && (nextPBet === aiBet || nextPChips === 0)) {
-        advanceStreet(street, deck, community, nextPot, nextPChips, aiChips);
+      if (nextActed[oppSeat] && (nextBets[mySeat] === nextBets[oppSeat] || nextChips[mySeat] === 0)) {
+        const { next, winnerSeat } = advanceStreetState(midState);
+        if (winnerSeat !== undefined) {
+          const reason = `${winnerSeat === mySeat ? pvp.myName : pvp.opponentName} won all chips at showdown!`;
+          void commitState(next, { winnerSeat, reason });
+          finishOnce(winnerSeat === mySeat ? 'win' : 'loss', reason, next.showdownInfo || undefined);
+        } else {
+          void commitState(next);
+        }
       } else {
-        setTurn('ai');
-        setMessage(paid === 0 ? 'You checked. AI to act...' : `You called $${paid}. AI to act...`);
+        void commitState(midState);
       }
       return;
     }
 
     // Raise
     const totalNeeded = toCall + raiseBy;
-    const paid = Math.min(playerChips, Math.max(toCall + BIG_BLIND, totalNeeded));
-    const nextPChips = playerChips - paid;
-    const nextPBet = playerBet + paid;
-    const nextPot = pot + paid;
+    const paid = Math.min(state.chips[mySeat], Math.max(toCall + BIG_BLIND, totalNeeded));
+    const nextChips: [number, number] = [...state.chips] as [number, number];
+    const nextBets: [number, number] = [...state.bets] as [number, number];
+    nextChips[mySeat] -= paid;
+    nextBets[mySeat] += paid;
 
     sound.move();
-    setPlayerChips(nextPChips);
-    setPlayerBet(nextPBet);
-    setPot(nextPot);
-    setActedThisStreet({ player: true, ai: false });
-    setTurn('ai');
-    setMessage(`You raised to $${nextPBet}. AI to act...`);
+    const nextActed: [boolean, boolean] = mySeat === 0 ? [true, false] : [false, true];
+    void commitState({
+      ...state,
+      chips: nextChips,
+      bets: nextBets,
+      pot: state.pot + paid,
+      acted: nextActed,
+      turnSeat: oppSeat,
+      message: `${pvp.myName} raised to $${nextBets[mySeat]}.`,
+    });
   };
 
-  // AI turn
-  useEffect(() => {
-    if (turn !== 'ai' || street === 'showdown' || finishedRef.current) return;
+  const handleDealNextHand = () => {
+    sound.card();
+    const nextDealer: 0 | 1 = state.dealerSeat === 0 ? 1 : 0;
+    void commitState(createDealtHand(state.chips, nextDealer, state.handNum + 1));
+  };
 
-    const timer = window.setTimeout(() => {
-      if (finishedRef.current) return;
-      const toCall = Math.max(0, playerBet - aiBet);
-      const strength = estimateAiStrength(aiHole, community);
-      const potOdds = toCall > 0 ? toCall / Math.max(1, pot + toCall) : 0;
-      const rand = Math.random();
-
-      // Fold weak hand facing significant bet
-      if (toCall > 0 && strength < potOdds + 0.14 && rand > 0.15) {
-        sound.win();
-        const nextP = playerChips + pot;
-        setPlayerChips(nextP);
-        setStreet('showdown');
-        setTurn('done');
-        const msg = `AI folded! You win $${pot}.`;
-        setShowdownInfo(msg);
-        setMessage(msg);
-        if (aiChips <= 0) {
-          window.setTimeout(() => finishOnce('win', 'AI busted out!'), 900);
-        }
-        return;
-      }
-
-      // Raise with strong hand or occasional semi-bluff
-      const canRaise = aiChips > toCall + BIG_BLIND && playerChips > 0;
-      if (canRaise && (strength > 0.72 || (toCall === 0 && strength > 0.56 && rand < 0.4) || rand < 0.1)) {
-        const extra = Math.min(aiChips - toCall, Math.max(BIG_BLIND, Math.round((pot * 0.6) / 10) * 10));
-        const paid = Math.min(aiChips, toCall + extra);
-        const nextAChips = aiChips - paid;
-        const nextABet = aiBet + paid;
-        const nextPot = pot + paid;
-
-        sound.move();
-        setAiChips(nextAChips);
-        setAiBet(nextABet);
-        setPot(nextPot);
-        setActedThisStreet({ player: false, ai: true });
-        setTurn('player');
-        setMessage(`AI raised to $${nextABet}. Your action!`);
-        return;
-      }
-
-      // Check or Call
-      const paid = Math.min(aiChips, toCall);
-      const nextAChips = aiChips - paid;
-      const nextABet = aiBet + paid;
-      const nextPot = pot + paid;
-      const nextActed = { ...actedThisStreet, ai: true };
-
-      sound.click();
-      setAiChips(nextAChips);
-      setAiBet(nextABet);
-      setPot(nextPot);
-      setActedThisStreet(nextActed);
-
-      if (nextActed.player && (nextABet === playerBet || nextAChips === 0)) {
-        advanceStreet(street, deck, community, nextPot, playerChips, nextAChips);
-      } else {
-        setTurn('player');
-        setMessage(paid === 0 ? 'AI checked. Your action!' : `AI called $${paid}. Your action!`);
-      }
-    }, 680);
-
-    return () => window.clearTimeout(timer);
-  }, [turn, street]);
-
-  const toCall = Math.max(0, aiBet - playerBet);
-  const playerCurrentHand = playerHole.length === 2 ? evaluateBestHand([...playerHole, ...community]) : null;
+  const myChips = state.chips[mySeat];
+  const oppChips = state.chips[oppSeat];
+  const myBet = state.bets[mySeat];
+  const oppBet = state.bets[oppSeat];
+  const myHole = state.holes[mySeat];
+  const oppHole = state.holes[oppSeat];
+  const toCall = Math.max(0, oppBet - myBet);
+  const myCurrentHand = myHole.length === 2 ? evaluateBestHand([...myHole, ...state.community]) : null;
 
   return (
     <div className="game-surface">
       <div className="game-status-bar">
         <div className="status-pill">
-          <span className={`status-dot ${turn === 'player' ? 'turn-player' : 'turn-ai'}`} />
-          <span>{message}</span>
+          <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
+          <span>{state.message}</span>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <span className="elo-pill mono">Hand #{handNum}</span>
+          <span className="elo-pill mono">Hand #{state.handNum}</span>
           <span className="elo-pill mono" style={{ background: '#F4F4F6', color: '#0B0B0D', borderColor: '#F4F4F6' }}>
-            Pot · ${pot}
+            Pot · ${state.pot}
           </span>
         </div>
       </div>
 
-      {/* Editorial Felt Table */}
       <div
         style={{
           borderRadius: 16,
@@ -506,29 +445,27 @@ const PokerGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           alignItems: 'center',
         }}
       >
-        {/* AI Area */}
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: '0.86rem', fontWeight: 600, marginBottom: 8, color: 'var(--ink-2)' }}>
-            AI Bot · <span className="mono" style={{ color: 'var(--ink)' }}>${aiChips}</span>{' '}
-            {!dealerIsPlayer && <span className="tier-chip" style={{ background: '#24242C', color: '#F4F4F6' }}>Dealer</span>}
-            {aiBet > 0 && <span className="mono" style={{ marginLeft: 8, color: 'var(--warning)' }}>Bet ${aiBet}</span>}
+            {pvp.opponentName} · <span className="mono" style={{ color: 'var(--ink)' }}>${oppChips}</span>{' '}
+            {state.dealerSeat === oppSeat && <span className="tier-chip" style={{ background: '#24242C', color: '#F4F4F6' }}>Dealer</span>}
+            {oppBet > 0 && <span className="mono" style={{ marginLeft: 8, color: 'var(--warning)' }}>Bet ${oppBet}</span>}
           </div>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'center' }}>
-            {aiHole.map((c) => (
-              <CardView key={c.id} card={c} hidden={street !== 'showdown'} />
+            {oppHole.map((c) => (
+              <CardView key={c.id} card={c} hidden={state.street !== 'showdown'} />
             ))}
           </div>
         </div>
 
-        {/* Community Board */}
         <div style={{ textAlign: 'center' }}>
           <div style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--ink-3)', marginBottom: 8 }}>
-            Community · {street.charAt(0).toUpperCase() + street.slice(1)}
+            Community · {state.street.charAt(0).toUpperCase() + state.street.slice(1)}
           </div>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'center', flexWrap: 'wrap', minHeight: 98 }}>
             {[0, 1, 2, 3, 4].map((idx) =>
-              community[idx] ? (
-                <CardView key={community[idx].id} card={community[idx]} />
+              state.community[idx] ? (
+                <CardView key={state.community[idx].id} card={state.community[idx]} />
               ) : (
                 <div
                   key={idx}
@@ -544,93 +481,54 @@ const PokerGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           </div>
         </div>
 
-        {/* Player Area */}
         <div style={{ textAlign: 'center' }}>
           <div style={{ display: 'flex', gap: 8, justifyContent: 'center', marginBottom: 8 }}>
-            {playerHole.map((c) => (
+            {myHole.map((c) => (
               <CardView key={c.id} card={c} />
             ))}
           </div>
           <div style={{ fontSize: '0.88rem', fontWeight: 700, color: 'var(--ink)' }}>
-            You · <span className="mono">${playerChips}</span>{' '}
-            {dealerIsPlayer && <span className="tier-chip" style={{ background: '#24242C', color: '#F4F4F6' }}>Dealer</span>}
-            {playerBet > 0 && <span className="mono" style={{ marginLeft: 8, color: 'var(--success)' }}>Bet ${playerBet}</span>}
+            You · <span className="mono">${myChips}</span>{' '}
+            {state.dealerSeat === mySeat && <span className="tier-chip" style={{ background: '#24242C', color: '#F4F4F6' }}>Dealer</span>}
+            {myBet > 0 && <span className="mono" style={{ marginLeft: 8, color: 'var(--success)' }}>Bet ${myBet}</span>}
           </div>
-          {playerCurrentHand && (
+          {myCurrentHand && (
             <div style={{ fontSize: '0.82rem', color: 'var(--ink-2)', marginTop: 4, fontWeight: 600 }}>
-              Best Hand: <strong style={{ color: 'var(--ink)' }}>{playerCurrentHand.label}</strong>
+              Best Hand: <strong style={{ color: 'var(--ink)' }}>{myCurrentHand.label}</strong>
             </div>
           )}
         </div>
       </div>
 
-      {/* Betting Controls */}
       <div style={{ marginTop: 16, display: 'flex', justifyContent: 'center', gap: 10, flexWrap: 'wrap' }}>
-        {street === 'showdown' && playerChips > 0 && aiChips > 0 ? (
-          <button
-            type="button"
-            className="btn btn-primary"
-            onClick={() => startNewHand(playerChips, aiChips, !dealerIsPlayer, handNum + 1)}
-          >
+        {state.street === 'showdown' && myChips > 0 && oppChips > 0 ? (
+          <button type="button" className="btn btn-primary" onClick={handleDealNextHand}>
             Deal Next Hand →
           </button>
         ) : (
           <>
-            <button
-              type="button"
-              className="btn btn-danger"
-              disabled={turn !== 'player'}
-              onClick={() => handlePlayerAction('fold')}
-            >
+            <button type="button" className="btn btn-danger" disabled={!isMyTurn} onClick={() => handleAction('fold')}>
               Fold
             </button>
-            <button
-              type="button"
-              className="btn btn-secondary"
-              disabled={turn !== 'player'}
-              onClick={() => handlePlayerAction('call')}
-            >
-              {toCall === 0 ? 'Check' : `Call $${Math.min(playerChips, toCall)}`}
+            <button type="button" className="btn btn-secondary" disabled={!isMyTurn} onClick={() => handleAction('call')}>
+              {toCall === 0 ? 'Check' : `Call $${Math.min(myChips, toCall)}`}
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={turn !== 'player' || playerChips <= toCall}
-              onClick={() => handlePlayerAction('raise', BIG_BLIND)}
-            >
+            <button type="button" className="btn btn-primary" disabled={!isMyTurn || myChips <= toCall} onClick={() => handleAction('raise', BIG_BLIND)}>
               Raise +${BIG_BLIND}
             </button>
-            <button
-              type="button"
-              className="btn btn-primary"
-              disabled={turn !== 'player' || playerChips <= toCall + BIG_BLIND}
-              onClick={() => handlePlayerAction('raise', Math.max(BIG_BLIND * 2, Math.round(pot / 2)))}
-            >
+            <button type="button" className="btn btn-primary" disabled={!isMyTurn || myChips <= toCall + BIG_BLIND} onClick={() => handleAction('raise', Math.max(BIG_BLIND * 2, Math.round(state.pot / 2)))}>
               Raise 1/2 Pot
             </button>
-            <button
-              type="button"
-              className="btn btn-success"
-              disabled={turn !== 'player' || playerChips <= toCall}
-              onClick={() => handlePlayerAction('raise', playerChips)}
-            >
-              All-In (${playerChips})
+            <button type="button" className="btn btn-success" disabled={!isMyTurn || myChips <= toCall} onClick={() => handleAction('raise', myChips)}>
+              All-In (${myChips})
             </button>
           </>
         )}
       </div>
 
-      {showdownInfo && (
-        <div
-          style={{
-            marginTop: 14,
-            textAlign: 'center',
-            fontSize: '0.9rem',
-            color: 'var(--ink)',
-            fontWeight: 600,
-          }}
-        >
-          {showdownInfo}
+      {state.showdownInfo && (
+        <div style={{ marginTop: 14, textAlign: 'center', fontSize: '0.9rem', color: 'var(--ink)', fontWeight: 600 }}>
+          {state.showdownInfo}
         </div>
       )}
     </div>
@@ -640,11 +538,11 @@ const PokerGame: React.FC<GameComponentProps> = ({ onFinish }) => {
 export const pokerModule = defineGameModule({
   id: 'poker',
   title: 'Texas Hold\'em',
-  subtitle: 'Heads-Up · $1,000 Stack',
+  subtitle: 'Live 1v1 Heads-Up · $1,000 Stack',
   category: 'Card',
   icon: '♠️',
   accent: '#ec4899',
   estimatedTime: '2–5 min',
-  description: 'Heads-up No-Limit Hold\'em with full 7-card hand evaluation and betting AI.',
+  description: 'Real-time 1v1 Heads-Up No-Limit Hold\'em with live betting and 7-card hand evaluation.',
   Component: PokerGame,
 });

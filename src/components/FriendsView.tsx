@@ -21,6 +21,7 @@ import { GAMES } from '../games/registry';
 import { sound } from '../core/sound';
 
 export interface ActiveDuelConfig {
+  roomId: string;
   friend: FriendEntry;
   mode: DuelMode;
   gamesQueue: GameModule[];

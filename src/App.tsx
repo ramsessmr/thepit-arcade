@@ -28,6 +28,7 @@ import {
   updateCloudDuelInvite,
 } from './core/supabase';
 import { sound } from './core/sound';
+import { buildPvpContext, type PvpContext, reportPvpForfeit } from './core/pvp';
 import { GAMES, pickRandomGame } from './games/registry';
 import { AuthGate } from './components/AuthGate';
 import { Hub } from './components/Hub';
@@ -116,6 +117,7 @@ export const App: React.FC = () => {
   const [bugReports, setBugReports] = useState<BugReportEntry[]>(() => loadBugReports());
 
   const [activeGame, setActiveGame] = useState<GameModule | null>(null);
+  const [activePvp, setActivePvp] = useState<PvpContext | null>(null);
   const [activeDuel, setActiveDuel] = useState<ActiveDuelConfig | null>(null);
   const [activeDuelInviteId, setActiveDuelInviteId] = useState<string | null>(null);
   const [incomingDuels, setIncomingDuels] = useState<CloudDuelInvite[]>([]);
@@ -417,8 +419,35 @@ export const App: React.FC = () => {
   const launchGame = (
     game: GameModule,
     duel: ActiveDuelConfig | null = null,
-    opponent: MatchmakingOpponent | null = null
+    opponent: MatchmakingOpponent | null = null,
+    roomId?: string
   ) => {
+    const opp = duel
+      ? {
+          id: duel.friend.id,
+          displayName: duel.friend.displayName,
+          tag: duel.friend.tag,
+          elo: duel.friend.elo,
+        }
+      : opponent;
+
+    if (!opp) return;
+
+    const finalRoom = duel
+      ? `${duel.roomId}-g${duel.currentIndex}`
+      : roomId || `pit-${Date.now()}`;
+
+    const pvpCtx = buildPvpContext({
+      roomId: finalRoom,
+      gameId: game.id,
+      myId: profile.accountId,
+      myName: profile.customization.displayName,
+      opponentId: opp.id,
+      opponentName: opp.displayName,
+      opponentTag: opp.tag,
+      opponentElo: opp.elo,
+    });
+
     matchStartRef.current = Date.now();
     runWithViewTransition(() => {
       setRouletteMode(null);
@@ -426,6 +455,7 @@ export const App: React.FC = () => {
       setMatchEnd(null);
       setActiveDuel(duel);
       setMatchedOpponent(opponent);
+      setActivePvp(pvpCtx);
       setActiveGame(game);
       setLastGameId(game.id);
       setSessionKey((k) => k + 1);
@@ -540,11 +570,17 @@ export const App: React.FC = () => {
   };
 
   const handleForfeit = () => {
+    if (activePvp) {
+      void reportPvpForfeit(activePvp, `${profile.customization.displayName} forfeited the match.`);
+    }
     // Honorable surrender: reduced ELO penalty (65% of full loss)
     handleGameFinish({ outcome: 'loss', reason: 'Forfeited match (reduced ELO penalty).' }, 0.65);
   };
 
   const handleLeaveMidMatch = () => {
+    if (activePvp) {
+      void reportPvpForfeit(activePvp, `${profile.customization.displayName} abandoned the match.`);
+    }
     // Abandoning mid-match counts as a full ELO loss (100%)
     handleGameFinish({ outcome: 'loss', reason: 'Abandoned match (full ELO loss).' }, 1.0);
   };
@@ -559,6 +595,7 @@ export const App: React.FC = () => {
     runWithViewTransition(() => {
       setMatchEnd(null);
       setActiveGame(null);
+      setActivePvp(null);
       setActiveDuel(null);
       setMatchedOpponent(null);
       setSearchingGame(null);
@@ -606,7 +643,7 @@ export const App: React.FC = () => {
       data-card-deck={profile.cosmetics.cardDeck}
       data-tile-set={profile.cosmetics.tileSet}
     >
-      {activeGame ? (
+      {activeGame && activePvp ? (
         <div key={`game-${activeGame.id}-${sessionKey}`} className="view-slide-in">
           <GameShell
             game={activeGame}
@@ -624,6 +661,7 @@ export const App: React.FC = () => {
               key={`${activeGame.id}-${sessionKey}`}
               onFinish={handleGameFinish}
               soundEnabled={profile.soundEnabled}
+              pvp={activePvp}
             />
           </GameShell>
         </div>
@@ -634,7 +672,7 @@ export const App: React.FC = () => {
             allAccounts={[profile]}
             cloudAccounts={cloudAccounts}
             onLaunchGame={(g) => startMatchmaking(g)}
-            onMatchReady={(game, opponent) => launchGame(game, null, opponent)}
+            onMatchReady={(game, opponent, roomId) => launchGame(game, null, opponent, roomId)}
             onPlayRandomPreview={() => {
               sound.click();
               setRouletteMode('preview');
@@ -672,7 +710,7 @@ export const App: React.FC = () => {
         <MatchmakingModal
           game={searchingGame}
           profile={profile}
-          onMatched={(opponent) => launchGame(searchingGame, null, opponent)}
+          onMatched={(opponent, roomId) => launchGame(searchingGame, null, opponent, roomId)}
           onCancel={() => setSearchingGame(null)}
         />
       )}

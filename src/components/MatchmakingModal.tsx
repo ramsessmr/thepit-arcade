@@ -1,5 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { Bot, Radar, Users, X } from 'lucide-react';
+import { Radar, Users, X } from 'lucide-react';
 import type { GameModule } from '../core/types';
 import { getRankTier, type PlayerProfile } from '../core/ranking';
 import {
@@ -10,12 +10,10 @@ import {
 } from '../core/supabase';
 import { sound } from '../core/sound';
 
-const SEARCH_TIMEOUT_SEC = 15;
-
 interface MatchmakingModalProps {
   game: GameModule;
   profile: PlayerProfile;
-  onMatched: (opponent: MatchmakingOpponent | null, roomId?: string) => void;
+  onMatched: (opponent: MatchmakingOpponent, roomId: string) => void;
   onCancel: () => void;
 }
 
@@ -26,7 +24,7 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
   onCancel,
 }) => {
   const [elapsed, setElapsed] = useState(0);
-  const [phase, setPhase] = useState<'searching' | 'found' | 'ai_fallback'>('searching');
+  const [phase, setPhase] = useState<'searching' | 'found'>('searching');
   const [foundOpponent, setFoundOpponent] = useState<MatchmakingOpponent | null>(null);
   const queueIdRef = useRef<string | null>(null);
   const settledRef = useRef(false);
@@ -46,24 +44,8 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
       setPhase('found');
       sound.rollSelect();
       launchTimer = window.setTimeout(() => {
-        if (!cancelled) onMatched(opp, roomId);
-      }, 1150);
-    };
-
-    const triggerAiFallback = () => {
-      if (settledRef.current || cancelled) return;
-      settledRef.current = true;
-      if (pollTimer) window.clearInterval(pollTimer);
-      if (tickTimer) window.clearInterval(tickTimer);
-      if (queueIdRef.current) {
-        void cancelMatchmakingQueue(queueIdRef.current);
-        queueIdRef.current = null;
-      }
-      setPhase('ai_fallback');
-      sound.click();
-      launchTimer = window.setTimeout(() => {
-        if (!cancelled) onMatched(null);
-      }, 900);
+        if (!cancelled) onMatched(opp, roomId || `pit-${Date.now()}`);
+      }, 1100);
     };
 
     (async () => {
@@ -79,7 +61,6 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
         queueIdRef.current = joinRes.queueId;
       }
 
-      // Poll Supabase every 1.5s for a real player match
       pollTimer = window.setInterval(async () => {
         if (settledRef.current || cancelled || !queueIdRef.current) return;
         const pollRes = await pollMatchmakingQueue(queueIdRef.current);
@@ -89,16 +70,8 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
       }, 1500);
     })();
 
-    // 1-second visual timer up to 15 seconds
     tickTimer = window.setInterval(() => {
-      setElapsed((prev) => {
-        const next = prev + 1;
-        if (next >= SEARCH_TIMEOUT_SEC) {
-          triggerAiFallback();
-          return SEARCH_TIMEOUT_SEC;
-        }
-        return next;
-      });
+      setElapsed((prev) => prev + 1);
     }, 1000);
 
     return () => {
@@ -122,12 +95,10 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
     onCancel();
   };
 
-  const remaining = Math.max(0, SEARCH_TIMEOUT_SEC - elapsed);
-  const progressPct = Math.min(100, Math.round((elapsed / SEARCH_TIMEOUT_SEC) * 100));
   const oppTier = foundOpponent ? getRankTier(foundOpponent.elo) : null;
 
   return (
-    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="Matchmaking">
+    <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label="1v1 Matchmaking">
       <div className="modal-card" style={{ maxWidth: 440, textAlign: 'center', position: 'relative' }}>
         {phase === 'searching' && (
           <button
@@ -186,7 +157,7 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
               Searching for Real Player...
             </h3>
             <p style={{ margin: '0 0 18px', fontSize: '0.84rem', color: 'var(--ink-2)' }}>
-              Looking for an online opponent near your ELO. AI fallback triggers after {SEARCH_TIMEOUT_SEC}s.
+              Live 1v1 PvP Queue — no AI bots. Waiting for an online opponent near your ELO.
             </p>
 
             <div
@@ -195,36 +166,10 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
                 fontSize: '1.65rem',
                 fontWeight: 800,
                 color: 'var(--accent)',
-                marginBottom: 10,
+                marginBottom: 18,
               }}
             >
-              00:{String(elapsed).padStart(2, '0')} / 00:{SEARCH_TIMEOUT_SEC}
-            </div>
-
-            <div
-              style={{
-                height: 7,
-                borderRadius: 999,
-                background: 'var(--surface-subtle)',
-                border: '1px solid var(--border)',
-                overflow: 'hidden',
-                marginBottom: 12,
-              }}
-            >
-              <div
-                style={{
-                  width: `${progressPct}%`,
-                  height: '100%',
-                  background: 'var(--accent)',
-                  transition: 'width 0.35s ease',
-                }}
-              />
-            </div>
-
-            <div style={{ fontSize: '0.76rem', color: 'var(--ink-3)', marginBottom: 18 }}>
-              {remaining > 0
-                ? `Pit AI fallback in ${remaining}s if no player joins`
-                : 'Switching to Pit AI...'}
+              {String(Math.floor(elapsed / 60)).padStart(2, '0')}:{String(elapsed % 60).padStart(2, '0')}
             </div>
 
             <button
@@ -273,33 +218,7 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
               </span>{' '}
               · {foundOpponent.elo} ELO
             </div>
-            <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)' }}>Entering arena...</div>
-          </>
-        )}
-
-        {phase === 'ai_fallback' && (
-          <>
-            <div
-              style={{
-                width: 68,
-                height: 68,
-                margin: '4px auto 14px',
-                borderRadius: '50%',
-                background: 'var(--surface-subtle)',
-                border: '1.5px solid var(--border-strong)',
-                display: 'grid',
-                placeItems: 'center',
-                color: 'var(--ink-2)',
-              }}
-            >
-              <Bot size={30} />
-            </div>
-            <h3 style={{ margin: '0 0 6px', fontFamily: 'var(--font-display)', fontSize: '1.22rem' }}>
-              No Real Player Found (15s)
-            </h3>
-            <p style={{ margin: 0, fontSize: '0.84rem', color: 'var(--ink-2)' }}>
-              Launching match against <strong style={{ color: 'var(--accent)' }}>Pit AI</strong>...
-            </p>
+            <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)' }}>Entering live 1v1 arena...</div>
           </>
         )}
       </div>

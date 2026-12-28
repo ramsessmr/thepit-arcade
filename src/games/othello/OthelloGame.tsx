@@ -1,26 +1,22 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
+import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
-// 0 = empty, 1 = Player (Dark/Black or Chalk), 2 = AI
+// 0 = empty, 1 = Seat 0 (Emerald), 2 = Seat 1 (Chalk)
 type Disc = 0 | 1 | 2;
 type Grid = Disc[][];
+
+interface OthelloPvpState extends Record<string, unknown> {
+  grid: Grid;
+  turnSeat: 0 | 1;
+  note: string;
+}
 
 const DIRS = [
   [-1, -1], [-1, 0], [-1, 1],
   [0, -1],           [0, 1],
   [1, -1],  [1, 0],  [1, 1],
-];
-
-const POS_WEIGHTS = [
-  [100, -25, 10, 5, 5, 10, -25, 100],
-  [-25, -45, -2, -2, -2, -2, -45, -25],
-  [10, -2, 5, 2, 2, 5, -2, 10],
-  [5, -2, 2, 1, 1, 2, -2, 5],
-  [5, -2, 2, 1, 1, 2, -2, 5],
-  [10, -2, 5, 2, 2, 5, -2, 10],
-  [-25, -45, -2, -2, -2, -2, -45, -25],
-  [100, -25, 10, 5, 5, 10, -25, 100],
 ];
 
 function createInitialGrid(): Grid {
@@ -32,9 +28,9 @@ function createInitialGrid(): Grid {
   return g;
 }
 
-function getFlips(grid: Grid, r: number, c: number, player: 1 | 2): Array<[number, number]> {
+function getFlips(grid: Grid, r: number, c: number, disc: 1 | 2): Array<[number, number]> {
   if (grid[r][c] !== 0) return [];
-  const opp: Disc = player === 1 ? 2 : 1;
+  const opp: Disc = disc === 1 ? 2 : 1;
   const allFlips: Array<[number, number]> = [];
 
   for (const [dr, dc] of DIRS) {
@@ -46,149 +42,141 @@ function getFlips(grid: Grid, r: number, c: number, player: 1 | 2): Array<[numbe
       nr += dr;
       nc += dc;
     }
-    if (line.length > 0 && nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && grid[nr][nc] === player) {
+    if (line.length > 0 && nr >= 0 && nr < 8 && nc >= 0 && nc < 8 && grid[nr][nc] === disc) {
       allFlips.push(...line);
     }
   }
   return allFlips;
 }
 
-function getValidMoves(grid: Grid, player: 1 | 2): Map<string, Array<[number, number]>> {
+function getValidMoves(grid: Grid, disc: 1 | 2): Map<string, Array<[number, number]>> {
   const map = new Map<string, Array<[number, number]>>();
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
-      const flips = getFlips(grid, r, c, player);
+      const flips = getFlips(grid, r, c, disc);
       if (flips.length > 0) map.set(`${r}-${c}`, flips);
     }
   }
   return map;
 }
 
-function applyOthelloMove(grid: Grid, r: number, c: number, player: 1 | 2): Grid {
-  const flips = getFlips(grid, r, c, player);
+function applyOthelloMove(grid: Grid, r: number, c: number, disc: 1 | 2): Grid {
+  const flips = getFlips(grid, r, c, disc);
   const next = grid.map((row) => [...row]);
-  next[r][c] = player;
-  for (const [fr, fc] of flips) next[fr][fc] = player;
+  next[r][c] = disc;
+  for (const [fr, fc] of flips) next[fr][fc] = disc;
   return next;
 }
 
-function countDiscs(grid: Grid): { p: number; a: number } {
-  let p = 0;
-  let a = 0;
+function countDiscs(grid: Grid): { s0: number; s1: number } {
+  let s0 = 0;
+  let s1 = 0;
   for (const row of grid) {
     for (const d of row) {
-      if (d === 1) p++;
-      else if (d === 2) a++;
+      if (d === 1) s0++;
+      else if (d === 2) s1++;
     }
   }
-  return { p, a };
+  return { s0, s1 };
 }
 
-function pickBestAiMove(grid: Grid): [number, number] | null {
-  const moves = getValidMoves(grid, 2);
-  if (moves.size === 0) return null;
+const OthelloGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
+  const myDisc: 1 | 2 = pvp.mySeat === 0 ? 1 : 2;
+  const { state, ready, remoteFinish, commitState } = usePvpState<OthelloPvpState>(pvp, () => ({
+    grid: createInitialGrid(),
+    turnSeat: 0,
+    note: 'Emerald moves first — flank opponent discs to flip them.',
+  }));
 
-  let bestScore = -Infinity;
-  let bestCoord: [number, number] = [0, 0];
-
-  for (const [key, flips] of moves.entries()) {
-    const [r, c] = key.split('-').map(Number);
-    const next = applyOthelloMove(grid, r, c, 2);
-    const playerMobility = getValidMoves(next, 1).size;
-    const score = POS_WEIGHTS[r][c] + flips.length * 2.5 - playerMobility * 4;
-    if (score > bestScore) {
-      bestScore = score;
-      bestCoord = [r, c];
-    }
-  }
-  return bestCoord;
-}
-
-const OthelloGame: React.FC<GameComponentProps> = ({ onFinish }) => {
-  const [grid, setGrid] = useState<Grid>(() => createInitialGrid());
-  const [turn, setTurn] = useState<1 | 2>(1);
-  const [statusNote, setStatusNote] = useState('Your turn (Emerald) — flank AI discs to flip them.');
   const finishedRef = useRef(false);
 
-  const playerMoves = useMemo(
-    () => (turn === 1 ? getValidMoves(grid, 1) : new Map()),
-    [grid, turn]
-  );
-
-  const finishMatch = (finalGrid: Grid) => {
+  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
     if (finishedRef.current) return;
     finishedRef.current = true;
-    const { p, a } = countDiscs(finalGrid);
-    window.setTimeout(() => {
-      if (p > a) {
-        onFinish({ outcome: 'win', reason: `You controlled the board ${p}–${a}!` });
-      } else if (a > p) {
-        onFinish({ outcome: 'loss', reason: `AI controlled the board ${a}–${p}.` });
-      } else {
-        onFinish({ outcome: 'draw', reason: `Exact tie at ${p}–${a}!` });
-      }
-    }, 550);
-  };
-
-  const advanceTurn = (nextGrid: Grid, nextCandidate: 1 | 2) => {
-    const candMoves = getValidMoves(nextGrid, nextCandidate);
-    if (candMoves.size > 0) {
-      setTurn(nextCandidate);
-      setStatusNote(nextCandidate === 1 ? 'Your turn (Emerald).' : 'AI is thinking (Chalk)...');
-      return;
-    }
-    const other: 1 | 2 = nextCandidate === 1 ? 2 : 1;
-    const otherMoves = getValidMoves(nextGrid, other);
-    if (otherMoves.size > 0) {
-      setTurn(other);
-      setStatusNote(
-        nextCandidate === 1
-          ? 'No legal moves for you — passing to AI...'
-          : 'AI has no legal moves — your turn again!'
-      );
-      return;
-    }
-    finishMatch(nextGrid);
-  };
-
-  const handleCellClick = (r: number, c: number) => {
-    if (turn !== 1 || finishedRef.current) return;
-    if (!playerMoves.has(`${r}-${c}`)) return;
-    sound.move();
-    const next = applyOthelloMove(grid, r, c, 1);
-    setGrid(next);
-    advanceTurn(next, 2);
+    window.setTimeout(() => onFinish({ outcome, reason }), 400);
   };
 
   useEffect(() => {
-    if (turn !== 2 || finishedRef.current) return;
-    const timer = window.setTimeout(() => {
-      if (finishedRef.current) return;
-      const move = pickBestAiMove(grid);
-      if (!move) {
-        advanceTurn(grid, 1);
-        return;
-      }
-      sound.move();
-      const next = applyOthelloMove(grid, move[0], move[1], 2);
-      setGrid(next);
-      advanceTurn(next, 1);
-    }, 420);
-    return () => window.clearTimeout(timer);
-  }, [turn, grid]);
+    if (!remoteFinish || finishedRef.current) return;
+    if (remoteFinish.winnerId === null) finishOnce('draw', remoteFinish.reason);
+    else if (remoteFinish.winnerId === pvp.myId) finishOnce('win', remoteFinish.reason);
+    else finishOnce('loss', remoteFinish.reason);
+  }, [remoteFinish, pvp.myId]);
 
-  const counts = countDiscs(grid);
+  const isMyTurn = ready && state?.turnSeat === pvp.mySeat && !finishedRef.current;
+
+  const myMoves = useMemo(
+    () => (state && isMyTurn ? getValidMoves(state.grid, myDisc) : new Map()),
+    [state, isMyTurn, myDisc]
+  );
+
+  const handleCellClick = (r: number, c: number) => {
+    if (!state || !isMyTurn) return;
+    if (!myMoves.has(`${r}-${c}`)) return;
+    sound.move();
+
+    const nextGrid = applyOthelloMove(state.grid, r, c, myDisc);
+    const otherSeat: 0 | 1 = pvp.mySeat === 0 ? 1 : 0;
+    const otherDisc: 1 | 2 = otherSeat === 0 ? 1 : 2;
+
+    if (getValidMoves(nextGrid, otherDisc).size > 0) {
+      void commitState({
+        grid: nextGrid,
+        turnSeat: otherSeat,
+        note: `${otherSeat === 0 ? 'Emerald' : 'Chalk'} to move.`,
+      });
+      return;
+    }
+
+    if (getValidMoves(nextGrid, myDisc).size > 0) {
+      void commitState({
+        grid: nextGrid,
+        turnSeat: pvp.mySeat,
+        note: `${pvp.opponentName} has no legal moves — ${pvp.myName} goes again!`,
+      });
+      return;
+    }
+
+    const { s0, s1 } = countDiscs(nextGrid);
+    const winnerSeat: 0 | 1 | 'draw' = s0 > s1 ? 0 : s1 > s0 ? 1 : 'draw';
+    const reason =
+      winnerSeat === 'draw'
+        ? `Exact tie at ${s0}–${s1}!`
+        : `${winnerSeat === pvp.mySeat ? pvp.myName : pvp.opponentName} controlled the board ${Math.max(s0, s1)}–${Math.min(s0, s1)}!`;
+    void commitState({ grid: nextGrid, turnSeat: otherSeat, note: reason }, { winnerSeat, reason });
+    finishOnce(winnerSeat === 'draw' ? 'draw' : winnerSeat === pvp.mySeat ? 'win' : 'loss', reason);
+  };
+
+  if (!ready || !state) {
+    return (
+      <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
+        Syncing live 1v1 Othello board with {pvp.opponentName}...
+      </div>
+    );
+  }
+
+  const counts = countDiscs(state.grid);
+  const myCount = pvp.mySeat === 0 ? counts.s0 : counts.s1;
+  const oppCount = pvp.mySeat === 0 ? counts.s1 : counts.s0;
 
   return (
     <div className="game-surface">
       <div className="game-status-bar">
         <div className="status-pill">
-          <span className={`status-dot ${turn === 1 ? 'turn-player' : 'turn-ai'}`} />
-          <span>{statusNote}</span>
+          <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
+          <span>
+            {isMyTurn
+              ? `Your turn (${pvp.mySeat === 0 ? 'Emerald' : 'Chalk'})`
+              : `Waiting for ${pvp.opponentName}...`}
+          </span>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
-          <span className="elo-pill mono" style={{ color: '#34D399' }}>You · {counts.p}</span>
-          <span className="elo-pill mono">AI · {counts.a}</span>
+          <span className="elo-pill mono" style={{ color: pvp.mySeat === 0 ? '#34D399' : '#F4F4F6' }}>
+            You · {myCount}
+          </span>
+          <span className="elo-pill mono">
+            {pvp.opponentName} · {oppCount}
+          </span>
         </div>
       </div>
 
@@ -207,9 +195,9 @@ const OthelloGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           aspectRatio: '1 / 1',
         }}
       >
-        {grid.map((row, r) =>
+        {state.grid.map((row, r) =>
           row.map((cell, c) => {
-            const flips = playerMoves.get(`${r}-${c}`);
+            const flips = myMoves.get(`${r}-${c}`);
             const isValid = Boolean(flips);
 
             return (
@@ -266,11 +254,11 @@ const OthelloGame: React.FC<GameComponentProps> = ({ onFinish }) => {
 export const othelloModule = defineGameModule({
   id: 'othello',
   title: 'Othello (Reversi)',
-  subtitle: '8×8 Territory Flip · 1v1',
+  subtitle: '8×8 Live 1v1 Territory',
   category: 'Strategy',
   icon: '◉',
   accent: '#10B981',
   estimatedTime: '2–4 min',
-  description: 'Outflank opponent discs to flip them to your color and dominate the corners.',
+  description: 'Real-time 1v1 Othello — outflank your opponent’s discs and dominate the corners.',
   Component: OthelloGame,
 });

@@ -1,10 +1,20 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
+import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
 const ROWS = 6;
 const COLS = 7;
 type Cell = 0 | 1 | 2;
+
+interface Connect4PvpState extends Record<string, unknown> {
+  round: number;
+  scores: [number, number];
+  board: Cell[][];
+  turnSeat: 0 | 1;
+  winLine: Array<[number, number]>;
+  roundOverMsg: string | null;
+}
 
 function createBoard(): Cell[][] {
   return Array.from({ length: ROWS }, () => Array<Cell>(COLS).fill(0));
@@ -17,7 +27,7 @@ function getDropRow(board: Cell[][], col: number): number {
   return -1;
 }
 
-function findWinningCells(board: Cell[][], player: Cell): Array<[number, number]> | null {
+function findWinningCells(board: Cell[][], disc: Cell): Array<[number, number]> | null {
   const dirs: Array<[number, number]> = [
     [0, 1],
     [1, 0],
@@ -26,13 +36,13 @@ function findWinningCells(board: Cell[][], player: Cell): Array<[number, number]
   ];
   for (let r = 0; r < ROWS; r++) {
     for (let c = 0; c < COLS; c++) {
-      if (board[r][c] !== player) continue;
+      if (board[r][c] !== disc) continue;
       for (const [dr, dc] of dirs) {
         const line: Array<[number, number]> = [[r, c]];
         for (let k = 1; k < 4; k++) {
           const nr = r + dr * k;
           const nc = c + dc * k;
-          if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || board[nr][nc] !== player) break;
+          if (nr < 0 || nr >= ROWS || nc < 0 || nc >= COLS || board[nr][nc] !== disc) break;
           line.push([nr, nc]);
         }
         if (line.length === 4) return line;
@@ -46,241 +56,149 @@ function isBoardFull(board: Cell[][]): boolean {
   return board[0].every((cell) => cell !== 0);
 }
 
-function scoreWindow(window: Cell[], player: Cell): number {
-  const opp: Cell = player === 2 ? 1 : 2;
-  let pCount = 0;
-  let oCount = 0;
-  let empty = 0;
-  for (const c of window) {
-    if (c === player) pCount++;
-    else if (c === opp) oCount++;
-    else empty++;
-  }
-  if (pCount === 4) return 10000;
-  if (pCount === 3 && empty === 1) return 12;
-  if (pCount === 2 && empty === 2) return 3;
-  if (oCount === 3 && empty === 1) return -16;
-  return 0;
-}
+const Connect4Game: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
+  const myDisc: 1 | 2 = pvp.mySeat === 0 ? 1 : 2;
+  const { state, ready, remoteFinish, commitState } = usePvpState<Connect4PvpState>(pvp, () => ({
+    round: 1,
+    scores: [0, 0],
+    board: createBoard(),
+    turnSeat: 0,
+    winLine: [],
+    roundOverMsg: null,
+  }));
 
-function evaluate(board: Cell[][]): number {
-  let score = 0;
-  const centerCol = Math.floor(COLS / 2);
-  for (let r = 0; r < ROWS; r++) {
-    if (board[r][centerCol] === 2) score += 4;
-    if (board[r][centerCol] === 1) score -= 3;
-  }
-  for (let r = 0; r < ROWS; r++) {
-    for (let c = 0; c < COLS - 3; c++) {
-      score += scoreWindow([board[r][c], board[r][c + 1], board[r][c + 2], board[r][c + 3]], 2);
-    }
-  }
-  for (let c = 0; c < COLS; c++) {
-    for (let r = 0; r < ROWS - 3; r++) {
-      score += scoreWindow([board[r][c], board[r + 1][c], board[r + 2][c], board[r + 3][c]], 2);
-    }
-  }
-  for (let r = 0; r < ROWS - 3; r++) {
-    for (let c = 0; c < COLS - 3; c++) {
-      score += scoreWindow([board[r][c], board[r + 1][c + 1], board[r + 2][c + 2], board[r + 3][c + 3]], 2);
-      score += scoreWindow([board[r + 3][c], board[r + 2][c + 1], board[r + 1][c + 2], board[r][c + 3]], 2);
-    }
-  }
-  return score;
-}
-
-const COL_ORDER = [3, 2, 4, 1, 5, 0, 6];
-
-function pickBestAiCol(board: Cell[][]): number {
-  const validCols = COL_ORDER.filter((c) => board[0][c] === 0);
-  if (validCols.length === 0) return -1;
-
-  function minimax(depth: number, alpha: number, beta: number, maximizing: boolean): [number, number] {
-    if (findWinningCells(board, 2)) return [-1, 100000 + depth];
-    if (findWinningCells(board, 1)) return [-1, -100000 - depth];
-    const cols = COL_ORDER.filter((c) => board[0][c] === 0);
-    if (cols.length === 0) return [-1, 0];
-    if (depth === 0) return [-1, evaluate(board)];
-
-    if (maximizing) {
-      let bestScore = -Infinity;
-      let bestCol = cols[0];
-      for (const c of cols) {
-        const r = getDropRow(board, c);
-        board[r][c] = 2;
-        const [, sc] = minimax(depth - 1, alpha, beta, false);
-        board[r][c] = 0;
-        if (sc > bestScore) {
-          bestScore = sc;
-          bestCol = c;
-        }
-        alpha = Math.max(alpha, bestScore);
-        if (alpha >= beta) break;
-      }
-      return [bestCol, bestScore];
-    } else {
-      let bestScore = Infinity;
-      let bestCol = cols[0];
-      for (const c of cols) {
-        const r = getDropRow(board, c);
-        board[r][c] = 1;
-        const [, sc] = minimax(depth - 1, alpha, beta, true);
-        board[r][c] = 0;
-        if (sc < bestScore) {
-          bestScore = sc;
-          bestCol = c;
-        }
-        beta = Math.min(beta, bestScore);
-        if (alpha >= beta) break;
-      }
-      return [bestCol, bestScore];
-    }
-  }
-
-  const clone = board.map((row) => [...row]);
-  const [col] = minimax(5, -Infinity, Infinity, true);
-  return col >= 0 ? col : validCols[0];
-}
-
-const Connect4Game: React.FC<GameComponentProps> = ({ onFinish }) => {
-  const [round, setRound] = useState(1);
-  const [playerWins, setPlayerWins] = useState(0);
-  const [aiWins, setAiWins] = useState(0);
-  const [board, setBoard] = useState<Cell[][]>(() => createBoard());
-  const [turn, setTurn] = useState<1 | 2>(1);
   const [hoverCol, setHoverCol] = useState<number>(3);
-  const [winLine, setWinLine] = useState<Array<[number, number]>>([]);
-  const [roundOverMsg, setRoundOverMsg] = useState<string | null>(null);
   const finishedRef = useRef(false);
 
-  const settleRound = (outcome: 'player' | 'ai' | 'draw', msg: string) => {
-    setRoundOverMsg(msg);
-    const nextP = playerWins + (outcome === 'player' ? 1 : 0);
-    const nextA = aiWins + (outcome === 'ai' ? 1 : 0);
-    setPlayerWins(nextP);
-    setAiWins(nextA);
-
-    if (outcome === 'player') sound.win();
-    else if (outcome === 'ai') sound.lose();
-    else sound.draw();
-
-    if (nextP >= 2) {
-      finishedRef.current = true;
-      window.setTimeout(() => {
-        onFinish({ outcome: 'win', reason: `Won Connect 4 series (${nextP}–${nextA})!` });
-      }, 800);
-    } else if (nextA >= 2) {
-      finishedRef.current = true;
-      window.setTimeout(() => {
-        onFinish({ outcome: 'loss', reason: `AI won Connect 4 series (${nextA}–${nextP}).` });
-      }, 800);
-    }
+  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    window.setTimeout(() => onFinish({ outcome, reason }), 450);
   };
 
-  const startNextRound = () => {
-    sound.click();
-    const nextR = round + 1;
-    setRound(nextR);
-    setBoard(createBoard());
-    setWinLine([]);
-    setRoundOverMsg(null);
-    // Alternate first mover for fairness
-    setTurn(nextR % 2 === 1 ? 1 : 2);
-  };
+  useEffect(() => {
+    if (!remoteFinish || finishedRef.current) return;
+    if (remoteFinish.winnerId === null) finishOnce('draw', remoteFinish.reason);
+    else if (remoteFinish.winnerId === pvp.myId) finishOnce('win', remoteFinish.reason);
+    else finishOnce('loss', remoteFinish.reason);
+  }, [remoteFinish, pvp.myId]);
 
-  const dropInCol = (col: number, player: 1 | 2, currentBoard: Cell[][]) => {
-    const r = getDropRow(currentBoard, col);
-    if (r < 0) return null;
-    const next = currentBoard.map((row) => [...row]);
-    next[r][col] = player;
-    return next;
-  };
+  const isMyTurn = ready && state?.turnSeat === pvp.mySeat && !state.roundOverMsg && !finishedRef.current;
 
-  const handlePlayerDrop = (col: number) => {
-    if (turn !== 1 || roundOverMsg !== null || finishedRef.current) return;
-    const next = dropInCol(col, 1, board);
-    if (!next) {
+  const handleDrop = (col: number) => {
+    if (!state || !isMyTurn) return;
+    const r = getDropRow(state.board, col);
+    if (r < 0) {
       sound.error();
       return;
     }
     sound.move();
-    setBoard(next);
+    const nextBoard = state.board.map((row) => [...row]);
+    nextBoard[r][col] = myDisc;
 
-    const win = findWinningCells(next, 1);
+    const win = findWinningCells(nextBoard, myDisc);
     if (win) {
-      setWinLine(win);
-      settleRound('player', `Round ${round} won! Four in a row.`);
+      const nextScores: [number, number] = [...state.scores] as [number, number];
+      nextScores[pvp.mySeat] += 1;
+      const msg = `${pvp.myName} won Round ${state.round}!`;
+      if (nextScores[pvp.mySeat] >= 2) {
+        const reason = `${pvp.myName} won Connect 4 series (${nextScores[pvp.mySeat]}–${nextScores[1 - pvp.mySeat]})!`;
+        void commitState(
+          { ...state, board: nextBoard, scores: nextScores, winLine: win, roundOverMsg: msg },
+          { winnerSeat: pvp.mySeat, reason }
+        );
+        finishOnce('win', reason);
+      } else {
+        void commitState({
+          ...state,
+          board: nextBoard,
+          scores: nextScores,
+          winLine: win,
+          roundOverMsg: msg,
+        });
+      }
       return;
     }
-    if (isBoardFull(next)) {
-      settleRound('draw', `Round ${round} draw — board full.`);
+
+    if (isBoardFull(nextBoard)) {
+      void commitState({
+        ...state,
+        board: nextBoard,
+        winLine: [],
+        roundOverMsg: `Round ${state.round} draw — board full.`,
+      });
       return;
     }
-    setTurn(2);
+
+    void commitState({
+      ...state,
+      board: nextBoard,
+      turnSeat: pvp.mySeat === 0 ? 1 : 0,
+      winLine: [],
+      roundOverMsg: null,
+    });
+  };
+
+  const startNextRound = () => {
+    if (!state) return;
+    sound.click();
+    const nextRound = state.round + 1;
+    void commitState({
+      round: nextRound,
+      scores: state.scores,
+      board: createBoard(),
+      turnSeat: nextRound % 2 === 1 ? 0 : 1,
+      winLine: [],
+      roundOverMsg: null,
+    });
   };
 
   useEffect(() => {
-    if (turn !== 2 || roundOverMsg !== null || finishedRef.current) return;
-    const timer = window.setTimeout(() => {
-      if (finishedRef.current) return;
-      const col = pickBestAiCol(board);
-      if (col < 0) return;
-      const next = dropInCol(col, 2, board);
-      if (!next) return;
-      sound.move();
-      setBoard(next);
-
-      const win = findWinningCells(next, 2);
-      if (win) {
-        setWinLine(win);
-        settleRound('ai', `AI took Round ${round}.`);
-        return;
-      }
-      if (isBoardFull(next)) {
-        settleRound('draw', `Round ${round} draw — board full.`);
-        return;
-      }
-      setTurn(1);
-    }, 340);
-    return () => window.clearTimeout(timer);
-  }, [turn, board, roundOverMsg]);
-
-  useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
-      if (turn !== 1 || roundOverMsg !== null || finishedRef.current) return;
+      if (!isMyTurn) return;
       if (e.key >= '1' && e.key <= '7') {
-        handlePlayerDrop(Number(e.key) - 1);
+        handleDrop(Number(e.key) - 1);
       } else if (e.key === 'ArrowLeft') {
         setHoverCol((c) => Math.max(0, c - 1));
       } else if (e.key === 'ArrowRight') {
         setHoverCol((c) => Math.min(COLS - 1, c + 1));
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault();
-        handlePlayerDrop(hoverCol);
+        handleDrop(hoverCol);
       }
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [turn, hoverCol, board, roundOverMsg]);
+  }, [isMyTurn, hoverCol, state]);
 
+  if (!ready || !state) {
+    return (
+      <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
+        Syncing live 1v1 Connect 4 board with {pvp.opponentName}...
+      </div>
+    );
+  }
+
+  const myWins = state.scores[pvp.mySeat];
+  const oppWins = state.scores[1 - pvp.mySeat];
   const isWinningCell = (r: number, c: number) =>
-    winLine.some(([wr, wc]) => wr === r && wc === c);
+    state.winLine.some(([wr, wc]) => wr === r && wc === c);
 
   return (
     <div className="game-surface">
       <div className="game-status-bar">
         <div className="status-pill">
-          <span className={`status-dot ${turn === 1 ? 'turn-player' : 'turn-ai'}`} />
+          <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
           <span>
-            {roundOverMsg
-              ? roundOverMsg
-              : turn === 1
-              ? 'Your turn (Vermilion) — click a column or press 1–7'
-              : 'AI is thinking (Gold)...'}
+            {state.roundOverMsg
+              ? state.roundOverMsg
+              : isMyTurn
+              ? `Your turn (${pvp.mySeat === 0 ? 'Vermilion' : 'Gold'}) — click a column or press 1–7`
+              : `Waiting for ${pvp.opponentName}...`}
           </span>
         </div>
         <div className="elo-pill mono">
-          Best of 3 · You {playerWins} – {aiWins} AI
+          Best of 3 · You {myWins} – {oppWins} {pvp.opponentName}
         </div>
       </div>
 
@@ -290,17 +208,17 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish }) => {
             <button
               key={c}
               type="button"
-              disabled={turn !== 1 || roundOverMsg !== null || board[0][c] !== 0}
+              disabled={!isMyTurn || state.board[0][c] !== 0}
               onMouseEnter={() => setHoverCol(c)}
-              onClick={() => handlePlayerDrop(c)}
+              onClick={() => handleDrop(c)}
               className="mono"
               style={{
                 padding: '6px 0',
                 borderRadius: 8,
                 fontSize: '0.8rem',
                 fontWeight: 600,
-                background: hoverCol === c && turn === 1 && !roundOverMsg ? '#F4F4F6' : 'var(--surface-subtle)',
-                color: hoverCol === c && turn === 1 && !roundOverMsg ? '#0B0B0D' : 'var(--ink-2)',
+                background: hoverCol === c && isMyTurn ? '#F4F4F6' : 'var(--surface-subtle)',
+                color: hoverCol === c && isMyTurn ? '#0B0B0D' : 'var(--ink-2)',
                 border: '1px solid var(--border-strong)',
               }}
             >
@@ -321,7 +239,7 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish }) => {
             gap: 9,
           }}
         >
-          {board.map((row, r) =>
+          {state.board.map((row, r) =>
             row.map((cell, c) => {
               const highlight = isWinningCell(r, c);
               return (
@@ -329,7 +247,7 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish }) => {
                   key={`${r}-${c}`}
                   type="button"
                   onMouseEnter={() => setHoverCol(c)}
-                  onClick={() => handlePlayerDrop(c)}
+                  onClick={() => handleDrop(c)}
                   aria-label={`Row ${r + 1} Column ${c + 1}`}
                   style={{
                     aspectRatio: '1 / 1',
@@ -353,10 +271,10 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish }) => {
           )}
         </div>
 
-        {roundOverMsg && playerWins < 2 && aiWins < 2 && (
+        {state.roundOverMsg && myWins < 2 && oppWins < 2 && (
           <div style={{ marginTop: 18, textAlign: 'center' }}>
             <button type="button" className="btn btn-primary" onClick={startNextRound}>
-              Start Round {round + 1} →
+              Start Round {state.round + 1} →
             </button>
           </div>
         )}
@@ -368,11 +286,11 @@ const Connect4Game: React.FC<GameComponentProps> = ({ onFinish }) => {
 export const connect4Module = defineGameModule({
   id: 'connect4',
   title: 'Connect 4',
-  subtitle: '7×6 Grid · Best of 3',
+  subtitle: '7×6 Live 1v1 · Best of 3',
   category: 'Mini',
   icon: '🔴',
   accent: '#E55336',
   estimatedTime: '1–3 min',
-  description: 'Best-of-3 drop-grid duel against a minimax AI. First to 2 round wins takes the match.',
+  description: 'Real-time 1v1 Best-of-3 Connect 4. First to 2 round wins takes the match.',
   Component: Connect4Game,
 });

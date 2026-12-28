@@ -1,5 +1,6 @@
 import type React from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import type { PvpContext } from './pvp';
 
 export type GameCategory = 'Strategy' | 'Board' | 'Card' | 'Mini';
 
@@ -14,11 +15,13 @@ export interface GameResult {
 export interface GameComponentProps {
   onFinish: (result: GameResult) => void;
   soundEnabled: boolean;
+  pvp: PvpContext;
 }
 
 export interface GameMountOptions {
   onFinish: (result: GameResult) => void;
   soundEnabled: boolean;
+  pvp: PvpContext;
 }
 
 /**
@@ -54,6 +57,7 @@ export function defineGameModule(
         <Comp
           onFinish={options.onFinish}
           soundEnabled={options.soundEnabled}
+          pvp={options.pvp}
         />
       );
       return () => {

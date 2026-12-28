@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
+import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
 const SIZE = 6;
@@ -13,6 +14,16 @@ interface MineCell {
   revealed: boolean;
   flagged: boolean;
   adjacent: number;
+}
+
+interface MinesweeperPvpState extends Record<string, unknown> {
+  round: number;
+  scores: [number, number];
+  turnNumber: number;
+  grids: [MineCell[][], MineCell[][]];
+  pendingHit: [boolean | null, boolean | null]; // null = hasn't moved this turn, true = hit mine, false = safe
+  roundActive: boolean;
+  banner: string;
 }
 
 function generateBoardLayout(): MineCell[][] {
@@ -97,71 +108,6 @@ function countRevealedSafe(grid: MineCell[][]): number {
   return c;
 }
 
-function pickAiCell(grid: MineCell[][]): [number, number] | null {
-  const hidden: MineCell[] = [];
-  const inferredMines = new Set<string>();
-  const inferredSafe: Array<[number, number]> = [];
-
-  for (let r = 0; r < SIZE; r++) {
-    for (let c = 0; c < SIZE; c++) {
-      const cell = grid[r][c];
-      if (!cell.revealed) hidden.push(cell);
-    }
-  }
-  if (hidden.length === 0) return null;
-
-  for (let r = 0; r < SIZE; r++) {
-    for (let c = 0; c < SIZE; c++) {
-      const cell = grid[r][c];
-      if (!cell.revealed || cell.adjacent === 0) continue;
-      const neighbors: MineCell[] = [];
-      for (let dr = -1; dr <= 1; dr++) {
-        for (let dc = -1; dc <= 1; dc++) {
-          const nr = r + dr;
-          const nc = c + dc;
-          if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && !grid[nr][nc].revealed) {
-            neighbors.push(grid[nr][nc]);
-          }
-        }
-      }
-      if (neighbors.length === cell.adjacent) {
-        for (const n of neighbors) inferredMines.add(`${n.r}-${n.c}`);
-      }
-    }
-  }
-
-  for (let r = 0; r < SIZE; r++) {
-    for (let c = 0; c < SIZE; c++) {
-      const cell = grid[r][c];
-      if (!cell.revealed || cell.adjacent === 0) continue;
-      const neighbors: MineCell[] = [];
-      let knownMineNeighbors = 0;
-      for (let dr = -1; dr <= 1; dr++) {
-        for (let dc = -1; dc <= 1; dc++) {
-          const nr = r + dr;
-          const nc = c + dc;
-          if (nr >= 0 && nr < SIZE && nc >= 0 && nc < SIZE && !grid[nr][nc].revealed) {
-            if (inferredMines.has(`${nr}-${nc}`)) knownMineNeighbors++;
-            else neighbors.push(grid[nr][nc]);
-          }
-        }
-      }
-      if (knownMineNeighbors === cell.adjacent && neighbors.length > 0) {
-        for (const n of neighbors) inferredSafe.push([n.r, n.c]);
-      }
-    }
-  }
-
-  if (inferredSafe.length > 0) {
-    return inferredSafe[Math.floor(Math.random() * inferredSafe.length)];
-  }
-
-  const candidates = hidden.filter((h) => !inferredMines.has(`${h.r}-${h.c}`));
-  const pool = candidates.length > 0 ? candidates : hidden;
-  const pick = pool[Math.floor(Math.random() * pool.length)];
-  return [pick.r, pick.c];
-}
-
 const NUMBER_COLORS: Record<number, string> = {
   1: '#60A5FA',
   2: '#34D399',
@@ -171,34 +117,36 @@ const NUMBER_COLORS: Record<number, string> = {
   6: '#2DD4BF',
 };
 
-const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish }) => {
-  const [round, setRound] = useState(1);
-  const [playerWins, setPlayerWins] = useState(0);
-  const [aiWins, setAiWins] = useState(0);
-  const [turnNumber, setTurnNumber] = useState(1);
-
-  const [playerGrid, setPlayerGrid] = useState<MineCell[][]>(() => generateBoardLayout());
-  const [aiGrid, setAiGrid] = useState<MineCell[][]>(() => cloneGrid(playerGrid));
-
-  const [roundActive, setRoundActive] = useState(true);
-  const [waitingForAi, setWaitingForAi] = useState(false);
-  const [roundBanner, setRoundBanner] = useState(
-    'Round 1 (Best of 3) · Synced Move #1: pick 1 tile.'
-  );
-  const [flagMode, setFlagMode] = useState(false);
-
-  const finishedRef = useRef(false);
-  const aiTimeoutRef = useRef<number | null>(null);
-
-  // Sync identical initial board on mount
-  useEffect(() => {
+const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
+  const { state, ready, remoteFinish, commitState } = usePvpState<MinesweeperPvpState>(pvp, () => {
     const fresh = generateBoardLayout();
-    setPlayerGrid(cloneGrid(fresh));
-    setAiGrid(cloneGrid(fresh));
-    return () => {
-      if (aiTimeoutRef.current !== null) window.clearTimeout(aiTimeoutRef.current);
+    return {
+      round: 1,
+      scores: [0, 0],
+      turnNumber: 1,
+      grids: [cloneGrid(fresh), cloneGrid(fresh)],
+      pendingHit: [null, null],
+      roundActive: true,
+      banner: 'Round 1 (Best of 3) · Synced Move #1: both players pick 1 tile.',
     };
-  }, []);
+  });
+
+  const [flagMode, setFlagMode] = useState(false);
+  const [localFlags, setLocalFlags] = useState<Set<string>>(() => new Set());
+  const finishedRef = useRef(false);
+
+  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    window.setTimeout(() => onFinish({ outcome, reason }), 550);
+  };
+
+  useEffect(() => {
+    if (!remoteFinish || finishedRef.current) return;
+    if (remoteFinish.winnerId === null) finishOnce('draw', remoteFinish.reason);
+    else if (remoteFinish.winnerId === pvp.myId) finishOnce('win', remoteFinish.reason);
+    else finishOnce('loss', remoteFinish.reason);
+  }, [remoteFinish, pvp.myId]);
 
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
@@ -208,216 +156,177 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     return () => window.removeEventListener('keydown', onKey);
   }, []);
 
-  const settleRound = (outcome: 'player' | 'ai' | 'draw', reason: string) => {
-    if (finishedRef.current) return;
-    setRoundActive(false);
-    setWaitingForAi(false);
-    setRoundBanner(reason);
-
-    if (outcome === 'draw') {
-      sound.draw();
-      return;
+  // Reset local flags when a new round starts
+  const roundRef = useRef(1);
+  useEffect(() => {
+    if (state && state.round !== roundRef.current) {
+      roundRef.current = state.round;
+      setLocalFlags(new Set());
     }
+  }, [state?.round]);
 
-    const nextP = playerWins + (outcome === 'player' ? 1 : 0);
-    const nextA = aiWins + (outcome === 'ai' ? 1 : 0);
-    setPlayerWins(nextP);
-    setAiWins(nextA);
+  if (!ready || !state) {
+    return (
+      <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
+        Syncing live 1v1 Minesweeper board with {pvp.opponentName}...
+      </div>
+    );
+  }
 
-    if (outcome === 'player') sound.win();
-    else sound.lose();
-
-    if (nextP >= 2) {
-      finishedRef.current = true;
-      window.setTimeout(() => {
-        onFinish({
-          outcome: 'win',
-          reason: `Won Minesweeper 1v1 (${nextP}–${nextA})!`,
-          details: reason,
-        });
-      }, 950);
-    } else if (nextA >= 2) {
-      finishedRef.current = true;
-      window.setTimeout(() => {
-        onFinish({
-          outcome: 'loss',
-          reason: `Opponent won Minesweeper 1v1 (${nextA}–${nextP}).`,
-          details: reason,
-        });
-      }, 950);
-    }
-  };
-
-  const startNextRound = () => {
-    if (aiTimeoutRef.current !== null) window.clearTimeout(aiTimeoutRef.current);
-    sound.click();
-    const fresh = generateBoardLayout();
-    const nextR = round + 1;
-    setPlayerGrid(cloneGrid(fresh));
-    setAiGrid(cloneGrid(fresh));
-    setRound(nextR);
-    setTurnNumber(1);
-    setRoundActive(true);
-    setWaitingForAi(false);
-    setRoundBanner(`Round ${nextR} (Best of 3) · Synced Move #1: pick 1 tile.`);
-  };
+  const mySeat = pvp.mySeat;
+  const oppSeat: 0 | 1 = mySeat === 0 ? 1 : 0;
+  const myGrid = state.grids[mySeat];
+  const oppGrid = state.grids[oppSeat];
+  const iAlreadyMoved = state.pendingHit[mySeat] !== null;
 
   const toggleFlag = (r: number, c: number) => {
-    if (!roundActive || playerGrid[r][c].revealed) return;
+    if (!state.roundActive || myGrid[r][c].revealed) return;
     sound.click();
-    setPlayerGrid((prev) =>
-      prev.map((row, ri) =>
-        row.map((cell, ci) =>
-          ri === r && ci === c ? { ...cell, flagged: !cell.flagged } : cell
-        )
-      )
-    );
+    const key = `${r}-${c}`;
+    setLocalFlags((prev) => {
+      const next = new Set(prev);
+      if (next.has(key)) next.delete(key);
+      else next.add(key);
+      return next;
+    });
   };
 
-  const handlePlayerReveal = (r: number, c: number) => {
-    // Strictly lock player from revealing a 2nd tile while waiting for opponent to match this turn
-    if (!roundActive || waitingForAi || finishedRef.current) return;
-
+  const handleReveal = (r: number, c: number) => {
+    if (!state.roundActive || iAlreadyMoved || finishedRef.current) return;
     if (flagMode) {
       toggleFlag(r, c);
       return;
     }
+    const key = `${r}-${c}`;
+    if (myGrid[r][c].revealed || localFlags.has(key)) return;
 
-    let pWorking = playerGrid;
-    let aWorking = aiGrid;
+    const hitMine = myGrid[r][c].hasMine;
+    const nextMyGrid = hitMine ? revealAllMines(myGrid) : floodReveal(myGrid, r, c);
+    if (hitMine) sound.error();
+    else sound.move();
 
-    // On move #1 of a round, ensure the shared board doesn't instantly kill on click 1
-    if (turnNumber === 1 && pWorking[r][c].hasMine) {
-      let fresh = generateBoardLayout();
-      while (fresh[r][c].hasMine) fresh = generateBoardLayout();
-      pWorking = cloneGrid(fresh);
-      aWorking = cloneGrid(fresh);
-      setAiGrid(aWorking);
+    const nextGrids: [MineCell[][], MineCell[][]] = [
+      mySeat === 0 ? nextMyGrid : state.grids[0],
+      mySeat === 1 ? nextMyGrid : state.grids[1],
+    ];
+    const nextPending: [boolean | null, boolean | null] = [
+      mySeat === 0 ? hitMine : state.pendingHit[0],
+      mySeat === 1 ? hitMine : state.pendingHit[1],
+    ];
+
+    // If opponent hasn't moved yet on this turn, lock my board and wait for them!
+    if (nextPending[oppSeat] === null) {
+      void commitState({
+        ...state,
+        grids: nextGrids,
+        pendingHit: nextPending,
+        banner: hitMine
+          ? `💥 ${pvp.myName} hit a mine on Move #${state.turnNumber} — waiting for ${pvp.opponentName}'s move...`
+          : `Move #${state.turnNumber}: 1 player locked in — waiting for the other player...`,
+      });
+      return;
     }
 
-    const target = pWorking[r][c];
-    if (target.revealed || target.flagged) return;
+    // BOTH players have submitted their move for this exact turnNumber! Resolve simultaneously:
+    const s0Hit = Boolean(nextPending[0]);
+    const s1Hit = Boolean(nextPending[1]);
+    const s0Cleared = !s0Hit && countRevealedSafe(nextGrids[0]) >= SAFE_TOTAL;
+    const s1Cleared = !s1Hit && countRevealedSafe(nextGrids[1]) >= SAFE_TOTAL;
 
-    const playerHitMine = target.hasMine;
-    let nextPlayerGrid: MineCell[][];
+    const nextScores: [number, number] = [...state.scores] as [number, number];
+    let roundOutcome: 'continue' | 'draw' | 0 | 1 = 'continue';
+    let banner = '';
 
-    if (playerHitMine) {
-      sound.error();
-      nextPlayerGrid = revealAllMines(pWorking);
-    } else {
-      sound.move();
-      nextPlayerGrid = floodReveal(pWorking, r, c);
+    if (s0Hit && s1Hit) {
+      roundOutcome = 'draw';
+      banner = `🤝 Round ${state.round} Draw! Both hit a mine on Move #${state.turnNumber}.`;
+    } else if (s0Hit && !s1Hit) {
+      roundOutcome = 1;
+      nextScores[1] += 1;
+      banner = `🎯 Seat 1 survived Move #${state.turnNumber} while Seat 0 hit a mine!`;
+    } else if (!s0Hit && s1Hit) {
+      roundOutcome = 0;
+      nextScores[0] += 1;
+      banner = `🎯 Seat 0 survived Move #${state.turnNumber} while Seat 1 hit a mine!`;
+    } else if (s0Cleared && s1Cleared) {
+      roundOutcome = 'draw';
+      banner = `🤝 Round ${state.round} Draw! Both cleared all 30 safe tiles on Move #${state.turnNumber}.`;
+    } else if (s0Cleared) {
+      roundOutcome = 0;
+      nextScores[0] += 1;
+      banner = `🏆 All 30 safe tiles cleared on Move #${state.turnNumber}!`;
+    } else if (s1Cleared) {
+      roundOutcome = 1;
+      nextScores[1] += 1;
+      banner = `🏆 All 30 safe tiles cleared on Move #${state.turnNumber}!`;
     }
 
-    const playerCleared = !playerHitMine && countRevealedSafe(nextPlayerGrid) >= SAFE_TOTAL;
+    if (roundOutcome === 'continue') {
+      const nextTurn = state.turnNumber + 1;
+      void commitState({
+        ...state,
+        grids: nextGrids,
+        pendingHit: [null, null],
+        turnNumber: nextTurn,
+        banner: `Round ${state.round} · Move #${nextTurn} — both players pick 1 tile.`,
+      });
+      return;
+    }
 
-    setPlayerGrid(nextPlayerGrid);
-    setWaitingForAi(true);
-    setRoundBanner(
-      playerHitMine
-        ? `💥 You hit a mine on Move #${turnNumber}! Waiting to see if your opponent hits one too...`
-        : playerCleared
-        ? `✨ You cleared the board on Move #${turnNumber}! Waiting for opponent's move...`
-        : `Move #${turnNumber} locked — waiting for opponent to match...`
-    );
+    const roundFinishedState: MinesweeperPvpState = {
+      ...state,
+      grids: nextGrids,
+      scores: nextScores,
+      pendingHit: [null, null],
+      roundActive: false,
+      banner,
+    };
 
-    // Opponent makes its synchronized move for the EXACT same turnNumber
-    const delayMs = playerHitMine ? 850 : 520;
-    aiTimeoutRef.current = window.setTimeout(() => {
-      if (finishedRef.current) return;
+    if (nextScores[0] >= 2 || nextScores[1] >= 2) {
+      const winnerSeat: 0 | 1 = nextScores[0] >= 2 ? 0 : 1;
+      const reason = `Minesweeper 1v1 finished (${nextScores[winnerSeat]}–${nextScores[1 - winnerSeat]}).`;
+      void commitState(roundFinishedState, { winnerSeat, reason });
+      finishOnce(winnerSeat === mySeat ? 'win' : 'loss', reason);
+      return;
+    }
 
-      const pick = pickAiCell(aWorking);
-      let aiHitMine = false;
-      let nextAiGrid = aWorking;
-
-      if (pick) {
-        const [ar, ac] = pick;
-        const aiTarget = aWorking[ar][ac];
-        if (aiTarget.hasMine) {
-          aiHitMine = true;
-          sound.error();
-          nextAiGrid = revealAllMines(aWorking);
-        } else {
-          sound.move();
-          nextAiGrid = floodReveal(aWorking, ar, ac);
-        }
-      }
-
-      const aiCleared = !aiHitMine && countRevealedSafe(nextAiGrid) >= SAFE_TOTAL;
-      setAiGrid(nextAiGrid);
-
-      // Simultaneous Turn Resolution!
-      if (playerHitMine && aiHitMine) {
-        settleRound(
-          'draw',
-          `🤝 Round ${round} Draw! Both hit a mine on Move #${turnNumber}.`
-        );
-        return;
-      }
-
-      if (playerHitMine && !aiHitMine) {
-        settleRound(
-          'ai',
-          `💥 You hit a mine on Move #${turnNumber} while opponent survived. Opponent takes the round.`
-        );
-        return;
-      }
-
-      if (!playerHitMine && aiHitMine) {
-        settleRound(
-          'player',
-          `🎯 Opponent hit a mine on Move #${turnNumber} while you stayed safe! You win the round.`
-        );
-        return;
-      }
-
-      if (playerCleared && aiCleared) {
-        settleRound(
-          'draw',
-          `🤝 Round ${round} Draw! Both cleared the board on Move #${turnNumber}.`
-        );
-        return;
-      }
-
-      if (playerCleared) {
-        settleRound('player', '🏆 You cleared all 30 safe tiles first!');
-        return;
-      }
-
-      if (aiCleared) {
-        settleRound('ai', 'Opponent cleared all 30 safe tiles first.');
-        return;
-      }
-
-      // Both survived -> unlock board for next synchronized move
-      const nextTurn = turnNumber + 1;
-      setTurnNumber(nextTurn);
-      setWaitingForAi(false);
-      setRoundBanner(`Round ${round} · Move #${nextTurn} — your turn to pick 1 tile.`);
-    }, delayMs);
+    void commitState(roundFinishedState);
   };
 
-  const playerSafe = countRevealedSafe(playerGrid);
-  const aiSafe = countRevealedSafe(aiGrid);
-  const flagsUsed = playerGrid.flat().filter((c) => c.flagged).length;
+  const startNextRound = () => {
+    sound.click();
+    const fresh = generateBoardLayout();
+    const nextR = state.round + 1;
+    setLocalFlags(new Set());
+    void commitState({
+      round: nextR,
+      scores: state.scores,
+      turnNumber: 1,
+      grids: [cloneGrid(fresh), cloneGrid(fresh)],
+      pendingHit: [null, null],
+      roundActive: true,
+      banner: `Round ${nextR} (Best of 3) · Synced Move #1: both players pick 1 tile.`,
+    });
+  };
+
+  const mySafe = countRevealedSafe(myGrid);
+  const oppSafe = countRevealedSafe(oppGrid);
+  const myWins = state.scores[mySeat];
+  const oppWins = state.scores[oppSeat];
 
   return (
     <div className="game-surface">
       <div className="game-status-bar">
         <div className="status-pill">
-          <span
-            className={`status-dot ${
-              roundActive && !waitingForAi ? 'turn-player' : 'turn-ai'
-            }`}
-          />
-          <span>{roundBanner}</span>
+          <span className={`status-dot ${state.roundActive && !iAlreadyMoved ? 'turn-player' : 'turn-ai'}`} />
+          <span>{state.banner}</span>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span className="elo-pill mono">Move #{turnNumber}</span>
+          <span className="elo-pill mono">Move #{state.turnNumber}</span>
           <span className="elo-pill mono">
-            Best of 3 · You {playerWins} – {aiWins} AI
+            Bo3 · You {myWins} – {oppWins} {pvp.opponentName}
           </span>
-          <span className="elo-pill mono">Mines · {MINES - flagsUsed}</span>
+          <span className="elo-pill mono">Mines · {MINES - localFlags.size}</span>
           <button
             type="button"
             className={`btn btn-sm ${flagMode ? 'btn-primary' : 'btn-secondary'}`}
@@ -428,7 +337,6 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish }) => {
         </div>
       </div>
 
-      {/* Side-by-Side Same-Board Synchronized 1v1 Arena */}
       <div
         style={{
           display: 'grid',
@@ -437,27 +345,19 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           alignItems: 'start',
         }}
       >
-        {/* Player Board */}
+        {/* Your Board */}
         <div>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              marginBottom: 10,
-              fontSize: '0.86rem',
-              fontWeight: 600,
-            }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: '0.86rem', fontWeight: 600 }}>
             <span>
               Your Board{' '}
-              {waitingForAi && roundActive && (
+              {iAlreadyMoved && state.roundActive && (
                 <span style={{ color: 'var(--warning)', fontSize: '0.78rem', marginLeft: 6 }}>
-                  (Locked — waiting for opponent)
+                  (Locked — waiting for {pvp.opponentName})
                 </span>
               )}
             </span>
             <span className="mono" style={{ color: 'var(--success)' }}>
-              {playerSafe}/{SAFE_TOTAL} safe
+              {mySafe}/{SAFE_TOTAL} safe
             </span>
           </div>
           <div
@@ -466,83 +366,71 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish }) => {
               gridTemplateColumns: `repeat(${SIZE}, minmax(0, 1fr))`,
               gridTemplateRows: `repeat(${SIZE}, minmax(0, 1fr))`,
               gap: 6,
-              opacity: waitingForAi && roundActive ? 0.72 : 1,
-              transition: 'opacity 0.18s ease',
+              opacity: iAlreadyMoved && state.roundActive ? 0.72 : 1,
             }}
           >
-            {playerGrid.map((row, r) =>
-              row.map((cell, c) => (
-                <button
-                  key={`${r}-${c}`}
-                  type="button"
-                  disabled={!roundActive || (waitingForAi && !flagMode)}
-                  onClick={() => handlePlayerReveal(r, c)}
-                  onContextMenu={(e) => {
-                    e.preventDefault();
-                    toggleFlag(r, c);
-                  }}
-                  aria-label={`Your Row ${r + 1} Col ${c + 1}`}
-                  className="mono"
-                  style={{
-                    aspectRatio: '1 / 1',
-                    borderRadius: 9,
-                    fontSize: '1.1rem',
-                    fontWeight: 700,
-                    display: 'grid',
-                    placeItems: 'center',
-                    cursor: waitingForAi && roundActive ? 'wait' : 'pointer',
-                    background: cell.revealed
+            {myGrid.map((row, r) =>
+              row.map((cell, c) => {
+                const isFlagged = localFlags.has(`${r}-${c}`);
+                return (
+                  <button
+                    key={`${r}-${c}`}
+                    type="button"
+                    disabled={!state.roundActive || (iAlreadyMoved && !flagMode)}
+                    onClick={() => handleReveal(r, c)}
+                    onContextMenu={(e) => {
+                      e.preventDefault();
+                      toggleFlag(r, c);
+                    }}
+                    className="mono"
+                    style={{
+                      aspectRatio: '1 / 1',
+                      borderRadius: 9,
+                      fontSize: '1.1rem',
+                      fontWeight: 700,
+                      display: 'grid',
+                      placeItems: 'center',
+                      cursor: iAlreadyMoved && state.roundActive ? 'wait' : 'pointer',
+                      background: cell.revealed
+                        ? cell.hasMine
+                          ? 'rgba(248, 113, 113, 0.22)'
+                          : '#121216'
+                        : '#22222A',
+                      border: cell.revealed
+                        ? cell.hasMine
+                          ? '1.5px solid #F87171'
+                          : '1px solid #24242C'
+                        : '1px solid #353542',
+                      color:
+                        cell.revealed && cell.adjacent > 0
+                          ? NUMBER_COLORS[cell.adjacent] || '#F4F4F6'
+                          : '#F4F4F6',
+                    }}
+                  >
+                    {cell.revealed
                       ? cell.hasMine
-                        ? 'rgba(248, 113, 113, 0.22)'
-                        : '#121216'
-                      : '#22222A',
-                    border: cell.revealed
-                      ? cell.hasMine
-                        ? '1.5px solid #F87171'
-                        : '1px solid #24242C'
-                      : '1px solid #353542',
-                    color:
-                      cell.revealed && cell.adjacent > 0
-                        ? NUMBER_COLORS[cell.adjacent] || '#F4F4F6'
-                        : '#F4F4F6',
-                  }}
-                >
-                  {cell.revealed
-                    ? cell.hasMine
-                      ? '💣'
-                      : cell.adjacent > 0
-                      ? cell.adjacent
-                      : ''
-                    : cell.flagged
-                    ? '🚩'
-                    : ''}
-                </button>
-              ))
+                        ? '💣'
+                        : cell.adjacent > 0
+                        ? cell.adjacent
+                        : ''
+                      : isFlagged
+                      ? '🚩'
+                      : ''}
+                  </button>
+                );
+              })
             )}
           </div>
         </div>
 
-        {/* Opponent Synchronized Mirror Board */}
+        {/* Opponent Live Mirror Board */}
         <div>
-          <div
-            style={{
-              display: 'flex',
-              justifyContent: 'space-between',
-              marginBottom: 10,
-              fontSize: '0.86rem',
-              fontWeight: 600,
-            }}
-          >
+          <div style={{ display: 'flex', justifyContent: 'space-between', marginBottom: 10, fontSize: '0.86rem', fontWeight: 600 }}>
             <span style={{ color: 'var(--ink-2)' }}>
-              Opponent (Same Board){' '}
-              {waitingForAi && roundActive && (
-                <span style={{ color: 'var(--accent)', fontSize: '0.78rem', marginLeft: 6 }}>
-                  (Moving...)
-                </span>
-              )}
+              {pvp.opponentName} (Same Board)
             </span>
             <span className="mono" style={{ color: 'var(--warning)' }}>
-              {aiSafe}/{SAFE_TOTAL} safe
+              {oppSafe}/{SAFE_TOTAL} safe
             </span>
           </div>
           <div
@@ -554,10 +442,10 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish }) => {
               opacity: 0.92,
             }}
           >
-            {aiGrid.map((row, r) =>
+            {oppGrid.map((row, r) =>
               row.map((cell, c) => (
                 <div
-                  key={`ai-${r}-${c}`}
+                  key={`opp-${r}-${c}`}
                   className="mono"
                   style={{
                     aspectRatio: '1 / 1',
@@ -587,10 +475,10 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish }) => {
         </div>
       </div>
 
-      {!roundActive && playerWins < 2 && aiWins < 2 && (
+      {!state.roundActive && myWins < 2 && oppWins < 2 && (
         <div style={{ marginTop: 20, textAlign: 'center' }}>
           <button type="button" className="btn btn-primary" onClick={startNextRound}>
-            Start Round {round + 1} →
+            Start Round {state.round + 1} →
           </button>
         </div>
       )}
@@ -601,11 +489,11 @@ const MinesweeperGame: React.FC<GameComponentProps> = ({ onFinish }) => {
 export const minesweeperModule = defineGameModule({
   id: 'minesweeper',
   title: 'Minesweeper 1v1',
-  subtitle: 'Turn-Synced · Same Board · Bo3',
+  subtitle: 'Live Synced · Same Board · Bo3',
   category: 'Mini',
   icon: '💣',
   accent: '#C6F135',
   estimatedTime: '1–3 min',
-  description: 'Same 6×6 minefield, turn-synced (1 move each). If both hit a bomb on the same turn, it is a Draw.',
+  description: 'Live 1v1 same 6×6 minefield, turn-synced (1 move each). Simultaneous mine hit = Draw.',
   Component: MinesweeperGame,
 });

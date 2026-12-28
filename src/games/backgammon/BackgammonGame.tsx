@@ -1,5 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
+import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
 interface BGState {
@@ -16,6 +17,14 @@ interface BGMove {
   die: number;
 }
 
+interface BackgammonPvpState extends Record<string, unknown> {
+  board: BGState;
+  turnSeat: 0 | 1; // 0 = White/Ivory, 1 = Black/Charcoal
+  rolledPair: [number, number] | null;
+  remainingDice: number[];
+  statusMsg: string;
+}
+
 function createInitialBoard(): BGState {
   const points = new Array(24).fill(0);
   points[23] = 2;
@@ -26,28 +35,17 @@ function createInitialBoard(): BGState {
   points[11] = -5;
   points[16] = -3;
   points[18] = -5;
-
-  return {
-    points,
-    barWhite: 0,
-    barBlack: 0,
-    offWhite: 0,
-    offBlack: 0,
-  };
+  return { points, barWhite: 0, barBlack: 0, offWhite: 0, offBlack: 0 };
 }
 
 function canBearOff(state: BGState, player: 'w' | 'b'): boolean {
   if (player === 'w') {
     if (state.barWhite > 0) return false;
-    for (let i = 6; i < 24; i++) {
-      if (state.points[i] > 0) return false;
-    }
+    for (let i = 6; i < 24; i++) if (state.points[i] > 0) return false;
     return true;
   } else {
     if (state.barBlack > 0) return false;
-    for (let i = 0; i < 18; i++) {
-      if (state.points[i] < 0) return false;
-    }
+    for (let i = 0; i < 18; i++) if (state.points[i] < 0) return false;
     return true;
   }
 }
@@ -57,9 +55,7 @@ function getLegalMovesForDie(state: BGState, player: 'w' | 'b', die: number): BG
   if (player === 'w') {
     if (state.barWhite > 0) {
       const target = 24 - die;
-      if (state.points[target] >= -1) {
-        moves.push({ from: -1, to: target, die });
-      }
+      if (state.points[target] >= -1) moves.push({ from: -1, to: target, die });
       return moves;
     }
     const bear = canBearOff(state, 'w');
@@ -74,21 +70,15 @@ function getLegalMovesForDie(state: BGState, player: 'w' | 'b', die: number): BG
       if (state.points[i] <= 0) continue;
       const target = i - die;
       if (target >= 0) {
-        if (state.points[target] >= -1) {
-          moves.push({ from: i, to: target, die });
-        }
-      } else if (bear) {
-        if (target === -1 || i === highestHome) {
-          moves.push({ from: i, to: -2, die });
-        }
+        if (state.points[target] >= -1) moves.push({ from: i, to: target, die });
+      } else if (bear && (target === -1 || i === highestHome)) {
+        moves.push({ from: i, to: -2, die });
       }
     }
   } else {
     if (state.barBlack > 0) {
       const target = die - 1;
-      if (state.points[target] <= 1) {
-        moves.push({ from: -1, to: target, die });
-      }
+      if (state.points[target] <= 1) moves.push({ from: -1, to: target, die });
       return moves;
     }
     const bear = canBearOff(state, 'b');
@@ -103,13 +93,9 @@ function getLegalMovesForDie(state: BGState, player: 'w' | 'b', die: number): BG
       if (state.points[i] >= 0) continue;
       const target = i + die;
       if (target <= 23) {
-        if (state.points[target] <= 1) {
-          moves.push({ from: i, to: target, die });
-        }
-      } else if (bear) {
-        if (target === 24 || i === lowestHome) {
-          moves.push({ from: i, to: -2, die });
-        }
+        if (state.points[target] <= 1) moves.push({ from: i, to: target, die });
+      } else if (bear && (target === 24 || i === lowestHome)) {
+        moves.push({ from: i, to: -2, die });
       }
     }
   }
@@ -119,46 +105,28 @@ function getLegalMovesForDie(state: BGState, player: 'w' | 'b', die: number): BG
 function getAllLegalMoves(state: BGState, player: 'w' | 'b', dice: number[]): BGMove[] {
   const uniqueDice = Array.from(new Set(dice));
   const all: BGMove[] = [];
-  for (const d of uniqueDice) {
-    all.push(...getLegalMovesForDie(state, player, d));
-  }
+  for (const d of uniqueDice) all.push(...getLegalMovesForDie(state, player, d));
   return all;
 }
 
 function applyMove(state: BGState, player: 'w' | 'b', move: BGMove): BGState {
-  const next: BGState = {
-    ...state,
-    points: [...state.points],
-  };
-
+  const next: BGState = { ...state, points: [...state.points] };
   if (player === 'w') {
     if (move.from === -1) next.barWhite -= 1;
     else next.points[move.from] -= 1;
-
-    if (move.to === -2) {
-      next.offWhite += 1;
-    } else {
-      if (next.points[move.to] === -1) {
-        next.points[move.to] = 1;
-        next.barBlack += 1;
-      } else {
-        next.points[move.to] += 1;
-      }
-    }
+    if (move.to === -2) next.offWhite += 1;
+    else if (next.points[move.to] === -1) {
+      next.points[move.to] = 1;
+      next.barBlack += 1;
+    } else next.points[move.to] += 1;
   } else {
     if (move.from === -1) next.barBlack -= 1;
     else next.points[move.from] += 1;
-
-    if (move.to === -2) {
-      next.offBlack += 1;
-    } else {
-      if (next.points[move.to] === 1) {
-        next.points[move.to] = -1;
-        next.barWhite += 1;
-      } else {
-        next.points[move.to] -= 1;
-      }
-    }
+    if (move.to === -2) next.offBlack += 1;
+    else if (next.points[move.to] === 1) {
+      next.points[move.to] = -1;
+      next.barWhite += 1;
+    } else next.points[move.to] -= 1;
   }
   return next;
 }
@@ -171,52 +139,38 @@ function expandDice([d1, d2]: [number, number]): number[] {
   return d1 === d2 ? [d1, d1, d1, d1] : [d1, d2];
 }
 
-function evaluateBlackBoard(state: BGState): number {
-  let score = state.offBlack * 65 - state.barBlack * 55 + state.barWhite * 42;
-  for (let i = 0; i < 24; i++) {
-    const c = state.points[i];
-    if (c < 0) {
-      const count = -c;
-      score += count * (i + 1) * 1.4;
-      if (count >= 2) score += 12;
-      if (count === 1) score -= 9;
-    }
-  }
-  return score;
-}
+const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
+  const mySide: 'w' | 'b' = pvp.mySeat === 0 ? 'w' : 'b';
+  const { state, ready, remoteFinish, commitState } = usePvpState<BackgammonPvpState>(pvp, () => ({
+    board: createInitialBoard(),
+    turnSeat: 0,
+    rolledPair: null,
+    remainingDice: [],
+    statusMsg: 'Ivory rolls first to start the match.',
+  }));
 
-function chooseBestAiMove(state: BGState, dice: number[]): BGMove | null {
-  const moves = getAllLegalMoves(state, 'b', dice);
-  if (moves.length === 0) return null;
-
-  let bestScore = -Infinity;
-  let bestMove = moves[0];
-  for (const m of moves) {
-    const next = applyMove(state, 'b', m);
-    let score = evaluateBlackBoard(next);
-    if (m.to === -2) score += 40;
-    if (m.to >= 0 && state.points[m.to] === 1) score += 28;
-    if (score > bestScore) {
-      bestScore = score;
-      bestMove = m;
-    }
-  }
-  return bestMove;
-}
-
-const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
-  const [board, setBoard] = useState<BGState>(() => createInitialBoard());
-  const [turn, setTurn] = useState<'w' | 'b'>('w');
-  const [rolledPair, setRolledPair] = useState<[number, number] | null>(null);
-  const [remainingDice, setRemainingDice] = useState<number[]>([]);
   const [selectedFrom, setSelectedFrom] = useState<number | null>(null);
-  const [statusMsg, setStatusMsg] = useState('Roll the dice (or press R) to start your turn.');
   const finishedRef = useRef(false);
 
+  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onFinish({ outcome, reason });
+  };
+
+  useEffect(() => {
+    if (!remoteFinish || finishedRef.current) return;
+    if (remoteFinish.winnerId === null) finishOnce('draw', remoteFinish.reason);
+    else if (remoteFinish.winnerId === pvp.myId) finishOnce('win', remoteFinish.reason);
+    else finishOnce('loss', remoteFinish.reason);
+  }, [remoteFinish, pvp.myId]);
+
+  const isMyTurn = ready && state?.turnSeat === pvp.mySeat && !finishedRef.current;
+
   const legalMoves = useMemo(() => {
-    if (turn !== 'w' || remainingDice.length === 0) return [];
-    return getAllLegalMoves(board, 'w', remainingDice);
-  }, [board, turn, remainingDice]);
+    if (!state || !isMyTurn || state.remainingDice.length === 0) return [];
+    return getAllLegalMoves(state.board, mySide, state.remainingDice);
+  }, [state, isMyTurn, mySide]);
 
   const legalFromSet = useMemo(() => new Set(legalMoves.map((m) => m.from)), [legalMoves]);
 
@@ -225,144 +179,84 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     return legalMoves.filter((m) => m.from === selectedFrom);
   }, [legalMoves, selectedFrom]);
 
-  const finishOnce = (outcome: 'win' | 'loss', reason: string) => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onFinish({ outcome, reason });
-  };
-
-  const handlePlayerRoll = () => {
-    if (turn !== 'w' || remainingDice.length > 0 || finishedRef.current) return;
+  const handleRoll = () => {
+    if (!state || !isMyTurn || state.remainingDice.length > 0) return;
     sound.dice();
     const pair = rollDicePair();
     const expanded = expandDice(pair);
-    setRolledPair(pair);
-    const possible = getAllLegalMoves(board, 'w', expanded);
+    const possible = getAllLegalMoves(state.board, mySide, expanded);
+
     if (possible.length === 0) {
-      setStatusMsg(`Rolled ${pair[0]} & ${pair[1]} — no legal moves. Passing to AI...`);
-      setRemainingDice([]);
-      window.setTimeout(() => {
-        if (!finishedRef.current) setTurn('b');
-      }, 800);
-    } else {
-      setRemainingDice(expanded);
-      setStatusMsg(`Rolled ${pair[0]} & ${pair[1]}. Select an ivory checker to move.`);
-      if (board.barWhite > 0) {
-        setSelectedFrom(-1);
-      }
+      const nextSeat: 0 | 1 = pvp.mySeat === 0 ? 1 : 0;
+      void commitState({
+        ...state,
+        turnSeat: nextSeat,
+        rolledPair: pair,
+        remainingDice: [],
+        statusMsg: `${pvp.myName} rolled ${pair[0]} & ${pair[1]} — no legal moves. Passing turn.`,
+      });
+      return;
     }
+
+    const myBar = mySide === 'w' ? state.board.barWhite : state.board.barBlack;
+    if (myBar > 0) setSelectedFrom(-1);
+    void commitState({
+      ...state,
+      rolledPair: pair,
+      remainingDice: expanded,
+      statusMsg: `${pvp.myName} rolled ${pair[0]} & ${pair[1]}.`,
+    });
   };
 
-  const executePlayerMove = (move: BGMove) => {
-    if (finishedRef.current) return;
+  const executeMove = (move: BGMove) => {
+    if (!state || !isMyTurn) return;
     sound.move();
-    const nextBoard = applyMove(board, 'w', move);
-    const dieIdx = remainingDice.indexOf(move.die);
-    const nextDice = [...remainingDice];
+    const nextBoard = applyMove(state.board, mySide, move);
+    const nextDice = [...state.remainingDice];
+    const dieIdx = nextDice.indexOf(move.die);
     if (dieIdx >= 0) nextDice.splice(dieIdx, 1);
-
-    setBoard(nextBoard);
     setSelectedFrom(null);
 
-    if (nextBoard.offWhite >= 15) {
-      finishOnce('win', 'You bore off all 15 checkers!');
+    const myOff = mySide === 'w' ? nextBoard.offWhite : nextBoard.offBlack;
+    if (myOff >= 15) {
+      const reason = `${pvp.myName} bore off all 15 checkers!`;
+      void commitState(
+        { ...state, board: nextBoard, remainingDice: [], statusMsg: reason },
+        { winnerSeat: pvp.mySeat, reason }
+      );
+      finishOnce('win', reason);
       return;
     }
 
-    if (nextDice.length === 0) {
-      setRemainingDice([]);
-      setStatusMsg('Turn complete. AI is rolling...');
-      setTurn('b');
+    const nextSeat: 0 | 1 = pvp.mySeat === 0 ? 1 : 0;
+    if (nextDice.length === 0 || getAllLegalMoves(nextBoard, mySide, nextDice).length === 0) {
+      void commitState({
+        ...state,
+        board: nextBoard,
+        turnSeat: nextSeat,
+        rolledPair: null,
+        remainingDice: [],
+        statusMsg: `${pvp.opponentName}'s turn to roll.`,
+      });
       return;
     }
 
-    const stillPossible = getAllLegalMoves(nextBoard, 'w', nextDice);
-    if (stillPossible.length === 0) {
-      setRemainingDice([]);
-      setStatusMsg('No remaining legal moves. Passing to AI...');
-      window.setTimeout(() => {
-        if (!finishedRef.current) setTurn('b');
-      }, 650);
-    } else {
-      setRemainingDice(nextDice);
-      if (nextBoard.barWhite > 0) setSelectedFrom(-1);
-    }
+    const myBar = mySide === 'w' ? nextBoard.barWhite : nextBoard.barBlack;
+    if (myBar > 0) setSelectedFrom(-1);
+    void commitState({
+      ...state,
+      board: nextBoard,
+      remainingDice: nextDice,
+    });
   };
 
-  useEffect(() => {
-    if (turn !== 'b' || finishedRef.current) return;
-
-    let cancelled = false;
-    const pair = rollDicePair();
-    const diceLeft = expandDice(pair);
-    let currentBoard = board;
-
-    setRolledPair(pair);
-    setStatusMsg(`AI rolled ${pair[0]} & ${pair[1]}...`);
-    sound.dice();
-
-    const step = () => {
-      if (cancelled || finishedRef.current) return;
-      if (diceLeft.length === 0) {
-        setTurn('w');
-        setRolledPair(null);
-        setStatusMsg('Your turn — roll the dice (or press R).');
-        return;
-      }
-
-      const move = chooseBestAiMove(currentBoard, diceLeft);
-      if (!move) {
-        setStatusMsg('AI has no moves left. Your turn.');
-        window.setTimeout(() => {
-          if (!cancelled && !finishedRef.current) {
-            setTurn('w');
-            setRolledPair(null);
-          }
-        }, 600);
-        return;
-      }
-
-      currentBoard = applyMove(currentBoard, 'b', move);
-      const idx = diceLeft.indexOf(move.die);
-      if (idx >= 0) diceLeft.splice(idx, 1);
-
-      sound.move();
-      setBoard(currentBoard);
-
-      if (currentBoard.offBlack >= 15) {
-        finishOnce('loss', 'AI bore off all 15 checkers first.');
-        return;
-      }
-
-      window.setTimeout(step, 440);
-    };
-
-    const startTimer = window.setTimeout(step, 480);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(startTimer);
-    };
-  }, [turn]);
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key.toLowerCase() === 'r' && turn === 'w' && remainingDice.length === 0) {
-        handlePlayerRoll();
-      }
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [turn, remainingDice, board]);
-
   const handlePointClick = (ptIdx: number) => {
-    if (turn !== 'w' || remainingDice.length === 0) return;
-
+    if (!state || !isMyTurn || state.remainingDice.length === 0) return;
     const matchingTarget = targetsForSelected.find((m) => m.to === ptIdx);
     if (matchingTarget) {
-      executePlayerMove(matchingTarget);
+      executeMove(matchingTarget);
       return;
     }
-
     if (legalFromSet.has(ptIdx)) {
       sound.click();
       setSelectedFrom(selectedFrom === ptIdx ? null : ptIdx);
@@ -371,13 +265,25 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     }
   };
 
+  if (!ready || !state) {
+    return (
+      <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
+        Syncing live 1v1 Backgammon table with {pvp.opponentName}...
+      </div>
+    );
+  }
+
   const bearOffMove = targetsForSelected.find((m) => m.to === -2);
+  const myOff = mySide === 'w' ? state.board.offWhite : state.board.offBlack;
+  const oppOff = mySide === 'w' ? state.board.offBlack : state.board.offWhite;
+  const myBar = mySide === 'w' ? state.board.barWhite : state.board.barBlack;
+  const oppBar = mySide === 'w' ? state.board.barBlack : state.board.barWhite;
 
   const renderPoint = (ptIdx: number, isTop: boolean) => {
-    const count = board.points[ptIdx];
+    const count = state.board.points[ptIdx];
     const absCount = Math.abs(count);
     const isWhite = count > 0;
-    const isSourceable = turn === 'w' && legalFromSet.has(ptIdx);
+    const isSourceable = isMyTurn && legalFromSet.has(ptIdx);
     const isSelected = selectedFrom === ptIdx;
     const isTarget = targetsForSelected.some((m) => m.to === ptIdx);
     const visibleCheckers = Math.min(5, absCount);
@@ -387,7 +293,6 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
         key={ptIdx}
         type="button"
         onClick={() => handlePointClick(ptIdx)}
-        aria-label={`Point ${ptIdx + 1}, ${absCount} ${count > 0 ? 'Ivory' : count < 0 ? 'Charcoal' : 'empty'}`}
         style={{
           position: 'relative',
           height: 158,
@@ -446,11 +351,10 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
               background: isWhite ? '#FFFFFF' : '#1E1E22',
               border:
                 isSourceable && i === visibleCheckers - 1
-                  ? '2px solid #16794B'
+                  ? '2px solid #34D399'
                   : isWhite
                   ? '1.5px solid #A8A29E'
                   : '1.5px solid #09090B',
-              boxShadow: '0 1px 3px rgba(17,17,17,0.16)',
               display: 'grid',
               placeItems: 'center',
               fontSize: '0.66rem',
@@ -474,52 +378,39 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     <div className="game-surface">
       <div className="game-status-bar">
         <div className="status-pill">
-          <span className={`status-dot ${turn === 'w' ? 'turn-player' : 'turn-ai'}`} />
-          <span>{statusMsg}</span>
+          <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
+          <span>{state.statusMsg}</span>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-          <span className="elo-pill mono">You Off · {board.offWhite}/15</span>
-          <span className="elo-pill mono">AI Off · {board.offBlack}/15</span>
+          <span className="elo-pill mono">You ({mySide === 'w' ? 'Ivory' : 'Charcoal'}) · {myOff}/15</span>
+          <span className="elo-pill mono">{pvp.opponentName} · {oppOff}/15</span>
         </div>
       </div>
 
-      <div
-        style={{
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'space-between',
-          gap: 12,
-          flexWrap: 'wrap',
-          marginBottom: 16,
-        }}
-      >
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', marginBottom: 16 }}>
         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
           <button
             type="button"
             className="btn btn-primary"
-            disabled={turn !== 'w' || remainingDice.length > 0}
-            onClick={handlePlayerRoll}
+            disabled={!isMyTurn || state.remainingDice.length > 0}
+            onClick={handleRoll}
           >
-            Roll Dice (R)
+            Roll Dice
           </button>
 
           {bearOffMove && (
-            <button
-              type="button"
-              className="btn btn-success"
-              onClick={() => executePlayerMove(bearOffMove)}
-            >
+            <button type="button" className="btn btn-success" onClick={() => executeMove(bearOffMove)}>
               Bear Off Checker
             </button>
           )}
         </div>
 
         <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-          {rolledPair ? (
+          {state.rolledPair ? (
             <>
               <span style={{ fontSize: '0.82rem', color: 'var(--ink-3)' }}>Dice</span>
-              {remainingDice.length > 0 ? (
-                remainingDice.map((d, idx) => (
+              {state.remainingDice.length > 0 ? (
+                state.remainingDice.map((d, idx) => (
                   <span
                     key={`${d}-${idx}`}
                     className="mono"
@@ -541,13 +432,13 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
                 ))
               ) : (
                 <span className="mono" style={{ color: 'var(--ink-3)', fontSize: '0.84rem' }}>
-                  [{rolledPair[0]}, {rolledPair[1]}]
+                  [{state.rolledPair[0]}, {state.rolledPair[1]}]
                 </span>
               )}
             </>
           ) : (
             <span style={{ fontSize: '0.82rem', color: 'var(--ink-3)' }}>
-              Move Ivory checkers 24 → 1 (home is bottom-right)
+              {mySide === 'w' ? 'Ivory moves 24 → 1' : 'Charcoal moves 1 → 24'}
             </span>
           )}
         </div>
@@ -582,29 +473,15 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           }}
         >
           <div style={{ textAlign: 'center' }}>
-            <div style={{ fontSize: '0.62rem', color: 'var(--ink-3)', marginBottom: 4, fontWeight: 600 }}>AI</div>
-            <div
-              className="mono"
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: '50%',
-                display: 'grid',
-                placeItems: 'center',
-                background: board.barBlack > 0 ? '#1E1E22' : 'transparent',
-                color: board.barBlack > 0 ? '#FFFFFF' : 'var(--ink-3)',
-                border: '1px solid #C8C0B2',
-                fontWeight: 700,
-                fontSize: '0.82rem',
-              }}
-            >
-              {board.barBlack}
+            <div style={{ fontSize: '0.62rem', color: 'var(--ink-3)', marginBottom: 4, fontWeight: 600 }}>OPP</div>
+            <div className="mono" style={{ width: 30, height: 30, borderRadius: '50%', display: 'grid', placeItems: 'center', border: '1px solid #C8C0B2', fontWeight: 700, fontSize: '0.82rem' }}>
+              {oppBar}
             </div>
           </div>
 
           <button
             type="button"
-            disabled={board.barWhite === 0 || turn !== 'w'}
+            disabled={myBar === 0 || !isMyTurn}
             onClick={() => setSelectedFrom(-1)}
             style={{
               textAlign: 'center',
@@ -614,22 +491,8 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
             }}
           >
             <div style={{ fontSize: '0.62rem', color: 'var(--ink-3)', marginBottom: 4, fontWeight: 600 }}>YOU</div>
-            <div
-              className="mono"
-              style={{
-                width: 30,
-                height: 30,
-                borderRadius: '50%',
-                display: 'grid',
-                placeItems: 'center',
-                background: board.barWhite > 0 ? '#FFFFFF' : 'transparent',
-                color: board.barWhite > 0 ? '#111111' : 'var(--ink-3)',
-                border: '1px solid #C8C0B2',
-                fontWeight: 700,
-                fontSize: '0.82rem',
-              }}
-            >
-              {board.barWhite}
+            <div className="mono" style={{ width: 30, height: 30, borderRadius: '50%', display: 'grid', placeItems: 'center', border: '1px solid #C8C0B2', fontWeight: 700, fontSize: '0.82rem' }}>
+              {myBar}
             </div>
           </button>
         </div>
@@ -637,11 +500,9 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 2 }}>
           {topRight.map((idx) => renderPoint(idx, true))}
         </div>
-
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 2 }}>
           {bottomLeft.map((idx) => renderPoint(idx, false))}
         </div>
-
         <div style={{ display: 'grid', gridTemplateColumns: 'repeat(6, 1fr)', gap: 2 }}>
           {bottomRight.map((idx) => renderPoint(idx, false))}
         </div>
@@ -653,11 +514,11 @@ const BackgammonGame: React.FC<GameComponentProps> = ({ onFinish }) => {
 export const backgammonModule = defineGameModule({
   id: 'backgammon',
   title: 'Backgammon',
-  subtitle: 'Classic 24-Point Table',
+  subtitle: 'Classic 24-Point Live 1v1',
   category: 'Board',
   icon: '🎲',
   accent: '#9A5B25',
   estimatedTime: '3–6 min',
-  description: 'Roll dice, hit blots, control points, and bear off all 15 checkers first.',
+  description: 'Live 1v1 Backgammon — roll dice, hit blots, control points, and bear off all 15 checkers first.',
   Component: BackgammonGame,
 });

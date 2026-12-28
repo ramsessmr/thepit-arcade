@@ -116,6 +116,7 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
         launchTimer = window.setTimeout(() => {
           if (!active) return;
           onStartDuel({
+            roomId: `duel-${latest.id}`,
             friend: friendObj,
             mode: latest.mode,
             gamesQueue: safeQueue,

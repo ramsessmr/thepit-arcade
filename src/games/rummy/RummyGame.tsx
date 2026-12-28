@@ -1,6 +1,7 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { shuffleCards } from '../../core/cards';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
+import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
 type TileColor = 'red' | 'yellow' | 'blue' | 'black';
@@ -543,34 +544,58 @@ const TileCard: React.FC<{
   );
 };
 
-const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
-  const initialDeal = useMemo(() => {
-    const pool = createRemi106Set();
-    // Classic Romanian Remi: starting player gets 15 tiles, second player gets 14 tiles
-    const playerTiles = pool.slice(0, 15);
-    const aiTiles = pool.slice(15, 29);
-    const stock = pool.slice(29); // 77 tiles remaining in teanc
-    return {
-      playerSlots: layoutInitialRack(playerTiles),
-      aiHand: aiTiles,
-      stock,
-    };
-  }, []);
+interface RemiPvpState extends Record<string, unknown> {
+  hands: [RemiTile[], RemiTile[]];
+  stock: RemiTile[];
+  discardPile: RemiTile[];
+  turnSeat: 0 | 1;
+  turnPhase: 'draw' | 'discard';
+  statusMsg: string;
+}
 
-  const [slots, setSlots] = useState<Array<RemiTile | null>>(initialDeal.playerSlots);
-  const [aiHand, setAiHand] = useState<RemiTile[]>(initialDeal.aiHand);
-  const [stock, setStock] = useState<RemiTile[]>(initialDeal.stock);
-  const [discardPile, setDiscardPile] = useState<RemiTile[]>([]);
+const RummyGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
+  const { state, ready, remoteFinish, commitState } = usePvpState<RemiPvpState>(pvp, () => {
+    const pool = createRemi106Set();
+    return {
+      hands: [pool.slice(0, 15), pool.slice(15, 29)],
+      stock: pool.slice(29),
+      discardPile: [],
+      turnSeat: 0,
+      turnPhase: 'discard',
+      statusMsg: 'Seat 1 starts with 15 tiles — discard 1 tile to begin!',
+    };
+  });
+
+  const [slots, setSlots] = useState<Array<RemiTile | null>>(() => Array(TOTAL_SLOTS).fill(null));
   const [selectedSlot, setSelectedSlot] = useState<number | null>(null);
   const [dragFromSlot, setDragFromSlot] = useState<number | null>(null);
   const [dragOverSlot, setDragOverSlot] = useState<number | null>(null);
   const [dragOverDiscard, setDragOverDiscard] = useState(false);
-  // Turn 1 starts in 'discard' phase because starting player has 15 tiles!
-  const [phase, setPhase] = useState<'draw' | 'discard' | 'ai'>('discard');
-  const [statusMsg, setStatusMsg] = useState(
-    'You start with 15 tiles! Arrange your 2-row rack and discard 1 unwanted tile to begin.'
-  );
+  const initializedRackRef = useRef(false);
   const finishedRef = useRef(false);
+
+  const mySeat = pvp.mySeat;
+  const oppSeat: 0 | 1 = mySeat === 0 ? 1 : 0;
+
+  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string, details?: string) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onFinish({ outcome, reason, details });
+  };
+
+  useEffect(() => {
+    if (!remoteFinish || finishedRef.current) return;
+    if (remoteFinish.winnerId === null) finishOnce('draw', remoteFinish.reason);
+    else if (remoteFinish.winnerId === pvp.myId) finishOnce('win', remoteFinish.reason);
+    else finishOnce('loss', remoteFinish.reason);
+  }, [remoteFinish, pvp.myId]);
+
+  // Initialize local 2-row rack once synced from Supabase
+  useEffect(() => {
+    if (!state || initializedRackRef.current) return;
+    initializedRackRef.current = true;
+    setSlots(layoutInitialRack(state.hands[mySeat]));
+  }, [state, mySeat]);
 
   const playerTiles = useMemo(
     () => slots.filter((t): t is RemiTile => t !== null),
@@ -579,27 +604,34 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
 
   const rackAnalysis = useMemo(() => analyzeRackRows(slots), [slots]);
 
+  const isMyTurn = ready && state?.turnSeat === mySeat && !finishedRef.current;
+  const myPhase: 'draw' | 'discard' | 'wait' = !isMyTurn || !state ? 'wait' : state.turnPhase;
+
   const closingCandidate = useMemo(
-    () => (phase === 'discard' && playerTiles.length === 15 ? findClosingHand(playerTiles) : null),
-    [phase, playerTiles]
+    () => (myPhase === 'discard' && playerTiles.length === 15 ? findClosingHand(playerTiles) : null),
+    [myPhase, playerTiles]
   );
 
-  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string, details?: string) => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onFinish({ outcome, reason, details });
-  };
+  if (!ready || !state) {
+    return (
+      <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
+        Syncing live 1v1 Tile Rummy table with {pvp.opponentName}...
+      </div>
+    );
+  }
 
-  const evaluateStockEmpty = (pTiles: RemiTile[], aHand: RemiTile[]) => {
+  const oppHandCount = state.hands[oppSeat].length;
+
+  const evaluateStockEmpty = (pTiles: RemiTile[], oTiles: RemiTile[]) => {
     const pPts = pTiles.reduce((s, t) => s + tilePenaltyPoints(t), 0);
-    const aPts = aHand.reduce((s, t) => s + tilePenaltyPoints(t), 0);
-    if (pPts < aPts) {
-      finishOnce('win', 'Stock exhausted — you have fewer penalty points!', `You: ${pPts} pts · AI: ${aPts} pts`);
-    } else if (pPts > aPts) {
-      finishOnce('loss', 'Stock exhausted — AI has fewer penalty points.', `You: ${pPts} pts · AI: ${aPts} pts`);
-    } else {
-      finishOnce('draw', 'Stock exhausted — exact tie!', `Both: ${pPts} pts`);
-    }
+    const oPts = oTiles.reduce((s, t) => s + tilePenaltyPoints(t), 0);
+    const winnerSeat: 0 | 1 | 'draw' = pPts < oPts ? mySeat : pPts > oPts ? oppSeat : 'draw';
+    const reason =
+      winnerSeat === 'draw'
+        ? `Stock exhausted — exact tie (${pPts} pts)!`
+        : `Stock exhausted — ${winnerSeat === mySeat ? pvp.myName : pvp.opponentName} won with fewer penalty points (${Math.min(pPts, oPts)} vs ${Math.max(pPts, oPts)}).`;
+    void commitState({ ...state, statusMsg: reason }, { winnerSeat, reason });
+    finishOnce(winnerSeat === 'draw' ? 'draw' : winnerSeat === mySeat ? 'win' : 'loss', reason);
   };
 
   const moveOrSwapSlots = (fromIdx: number, toIdx: number) => {
@@ -624,128 +656,63 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
       }
       return;
     }
-
     if (selectedSlot === idx) {
       setSelectedSlot(null);
       return;
     }
-
-    // Move or swap on the 2-row stand (works during any phase so you can organize freely!)
     moveOrSwapSlots(selectedSlot, idx);
   };
 
   const handleDrawStock = () => {
-    if (phase !== 'draw' || finishedRef.current) return;
-    if (stock.length === 0) {
-      evaluateStockEmpty(playerTiles, aiHand);
+    if (myPhase !== 'draw' || finishedRef.current) return;
+    if (state.stock.length === 0) {
+      evaluateStockEmpty(playerTiles, state.hands[oppSeat]);
       return;
     }
     sound.card();
-    const drawn = stock[stock.length - 1];
+    const drawn = state.stock[state.stock.length - 1];
     const { nextSlots, placedIdx } = placeInSmartEmptySlot(slots, drawn);
-    setStock((prev) => prev.slice(0, -1));
+    const nextHand = [...state.hands[mySeat], drawn];
+    const nextHands: [RemiTile[], RemiTile[]] =
+      mySeat === 0 ? [nextHand, state.hands[1]] : [state.hands[0], nextHand];
+
     setSlots(nextSlots);
-    setPhase('discard');
     setSelectedSlot(placedIdx >= 0 ? placedIdx : null);
-    setStatusMsg(
-      `Drew ${drawn.isJoker ? '★ JOKER' : `${drawn.num} ${COLOR_NAME[drawn.color as TileColor]}`} (auto-selected). Click Discard or drag any tile to Last Discarded.`
-    );
+
+    void commitState({
+      ...state,
+      hands: nextHands,
+      stock: state.stock.slice(0, -1),
+      turnPhase: 'discard',
+      statusMsg: `${pvp.myName} drew from Stock.`,
+    });
   };
 
   const handleDrawDiscard = () => {
-    if (phase !== 'draw' || discardPile.length === 0 || finishedRef.current) return;
+    if (myPhase !== 'draw' || state.discardPile.length === 0 || finishedRef.current) return;
     sound.card();
-    const top = discardPile[discardPile.length - 1];
+    const top = state.discardPile[state.discardPile.length - 1];
     const { nextSlots, placedIdx } = placeInSmartEmptySlot(slots, top);
-    setDiscardPile((prev) => prev.slice(0, -1));
+    const nextHand = [...state.hands[mySeat], top];
+    const nextHands: [RemiTile[], RemiTile[]] =
+      mySeat === 0 ? [nextHand, state.hands[1]] : [state.hands[0], nextHand];
+
     setSlots(nextSlots);
-    setPhase('discard');
     setSelectedSlot(placedIdx >= 0 ? placedIdx : null);
-    setStatusMsg(
-      `Picked up ${top.isJoker ? '★ JOKER' : `${top.num} ${COLOR_NAME[top.color as TileColor]}`} (auto-selected). Discard 1 tile to end turn.`
-    );
-  };
 
-  const runAiTurn = (
-    curAiHand: RemiTile[],
-    curStock: RemiTile[],
-    curDiscard: RemiTile[],
-    curPlayerTiles: RemiTile[]
-  ) => {
-    window.setTimeout(() => {
-      if (finishedRef.current) return;
-
-      let hand = [...curAiHand];
-      let stk = [...curStock];
-      let dsc = [...curDiscard];
-
-      // Decide whether AI takes the player's last discarded tile
-      let tookDiscard = false;
-      if (dsc.length > 0) {
-        const top = dsc[dsc.length - 1];
-        const withTop = [...hand, top];
-        const closesNow = findClosingHand(withTop) !== null;
-        const useful = scoreAiTileUsefulness(top, hand) > 10;
-        if (closesNow || top.isJoker || useful) {
-          hand.push(top);
-          dsc = dsc.slice(0, -1);
-          tookDiscard = true;
-        }
-      }
-
-      if (!tookDiscard) {
-        if (stk.length === 0) {
-          evaluateStockEmpty(curPlayerTiles, hand);
-          return;
-        }
-        hand.push(stk[stk.length - 1]);
-        stk = stk.slice(0, -1);
-      }
-
-      // Check if AI can close on board ("Închis pe tablă")
-      const aiClose = findClosingHand(hand);
-      if (aiClose) {
-        sound.lose();
-        setAiHand(hand.filter((t) => t.id !== aiClose.discardTile.id));
-        setStock(stk);
-        setDiscardPile([...dsc, aiClose.discardTile]);
-        finishOnce(
-          'loss',
-          'AI closed its board!',
-          'All 14 opponent tiles formed valid sets and runs.'
-        );
-        return;
-      }
-
-      // AI discards its weakest tile
-      const thrown = pickAiDiscard(hand);
-      hand = hand.filter((t) => t.id !== thrown.id);
-      dsc = [...dsc, thrown];
-      sound.move();
-
-      setAiHand(hand);
-      setStock(stk);
-      setDiscardPile(dsc);
-
-      if (stk.length === 0) {
-        evaluateStockEmpty(curPlayerTiles, hand);
-        return;
-      }
-
-      setPhase('draw');
-      setStatusMsg(
-        `AI ${tookDiscard ? 'took the discard' : 'drew from Stock'} and discarded ${
-          thrown.isJoker ? '★ JOKER' : `${thrown.num} ${COLOR_NAME[thrown.color as TileColor]}`
-        }. Your turn!`
-      );
-    }, 700);
+    void commitState({
+      ...state,
+      hands: nextHands,
+      discardPile: state.discardPile.slice(0, -1),
+      turnPhase: 'discard',
+      statusMsg: `${pvp.myName} took the last discarded tile.`,
+    });
   };
 
   const handleCloseOnBoard = () => {
-    if (phase !== 'discard' || !closingCandidate || finishedRef.current) return;
+    if (myPhase !== 'discard' || !closingCandidate || finishedRef.current) return;
     sound.win();
 
-    // Neatly lay out the winning 14 tiles on the 2-row board
     const nextSlots: Array<RemiTile | null> = Array(TOTAL_SLOTS).fill(null);
     let r = 0;
     let c = 0;
@@ -765,46 +732,62 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
       if (c > 0 && c < SLOTS_PER_ROW) c++;
     }
     setSlots(nextSlots);
-    setDiscardPile((prev) => [...prev, closingCandidate.discardTile]);
     setSelectedSlot(null);
 
-    finishOnce(
-      'win',
-      'Board Closed! Clean Rummy victory!',
-      `Closed with ${closingCandidate.groups.length} valid formations (14 tiles + closing discard).`
+    const reason = `${pvp.myName} closed the board with ${closingCandidate.groups.length} valid formations!`;
+    void commitState(
+      {
+        ...state,
+        discardPile: [...state.discardPile, closingCandidate.discardTile],
+        statusMsg: reason,
+      },
+      { winnerSeat: mySeat, reason }
     );
+    finishOnce('win', 'Board Closed! Clean Rummy victory!', reason);
   };
 
   const discardFromSlot = (slotIdx: number) => {
-    if (phase !== 'discard' || finishedRef.current) return;
+    if (myPhase !== 'discard' || finishedRef.current) return;
     const tile = slots[slotIdx];
     if (!tile) return;
 
     sound.move();
     const nextSlots = [...slots];
     nextSlots[slotIdx] = null;
-    const nextDiscard = [...discardPile, tile];
+    const nextDiscard = [...state.discardPile, tile];
     const remaining14 = nextSlots.filter((t): t is RemiTile => t !== null);
+    const nextHands: [RemiTile[], RemiTile[]] =
+      mySeat === 0 ? [remaining14, state.hands[1]] : [state.hands[0], remaining14];
 
     setSlots(nextSlots);
-    setDiscardPile(nextDiscard);
     setSelectedSlot(null);
     setDragFromSlot(null);
     setDragOverDiscard(false);
 
     const postAnalysis = analyzeRackRows(nextSlots);
     if (remaining14.length === 14 && (postAnalysis.allTilesValid || partitionTiles(remaining14) !== null)) {
-      finishOnce(
-        'win',
-        'Board Closed! All 14 tiles form valid sets and runs!',
-        `Closing tile: ${tile.isJoker ? '★ JOKER' : `${tile.num} ${COLOR_NAME[tile.color as TileColor]}`}`
+      const reason = `${pvp.myName} closed the board! All 14 tiles form valid sets and runs.`;
+      void commitState(
+        { ...state, hands: nextHands, discardPile: nextDiscard, statusMsg: reason },
+        { winnerSeat: mySeat, reason }
       );
+      finishOnce('win', 'Board Closed! All 14 tiles form valid sets and runs!');
       return;
     }
 
-    setPhase('ai');
-    setStatusMsg('AI is arranging its rack...');
-    runAiTurn(aiHand, stock, nextDiscard, remaining14);
+    if (state.stock.length === 0) {
+      evaluateStockEmpty(remaining14, state.hands[oppSeat]);
+      return;
+    }
+
+    void commitState({
+      ...state,
+      hands: nextHands,
+      discardPile: nextDiscard,
+      turnSeat: oppSeat,
+      turnPhase: 'draw',
+      statusMsg: `${pvp.myName} discarded ${tile.isJoker ? '★ JOKER' : `${tile.num} ${COLOR_NAME[tile.color as TileColor]}`}. ${pvp.opponentName}'s turn!`,
+    });
   };
 
   const handleDiscardSelected = () => {
@@ -844,7 +827,7 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     setSelectedSlot(null);
   };
 
-  const topDiscard = discardPile[discardPile.length - 1];
+  const topDiscard = state.discardPile[state.discardPile.length - 1];
 
   const renderRow = (rowIndex: 0 | 1) => {
     const start = rowIndex * SLOTS_PER_ROW;
@@ -905,12 +888,12 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     <div className="game-surface">
       <div className="game-status-bar">
         <div className="status-pill">
-          <span className={`status-dot ${phase === 'ai' ? 'turn-ai' : 'turn-player'}`} />
-          <span>{statusMsg}</span>
+          <span className={`status-dot ${myPhase === 'wait' ? 'turn-ai' : 'turn-player'}`} />
+          <span>{state.statusMsg}</span>
         </div>
         <div style={{ display: 'flex', gap: 10, flexWrap: 'wrap' }}>
-          <span className="elo-pill mono">AI · {aiHand.length} tiles</span>
-          <span className="elo-pill mono">Stock · {stock.length}/106</span>
+          <span className="elo-pill mono">{pvp.opponentName} · {oppHandCount} tiles</span>
+          <span className="elo-pill mono">Stock · {state.stock.length}/106</span>
           <span
             className="elo-pill mono"
             style={{ color: rackAnalysis.groupedTileCount >= 14 ? 'var(--success)' : undefined }}
@@ -920,14 +903,12 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
         </div>
       </div>
 
-      {/* Opponent Rack (Hidden 14 tiles) */}
       <div style={{ display: 'flex', justifyContent: 'center', gap: 4, marginBottom: 16, flexWrap: 'wrap' }}>
-        {aiHand.map((t) => (
-          <TileCard key={t.id} hidden small />
+        {Array.from({ length: oppHandCount }).map((_, i) => (
+          <TileCard key={i} hidden small />
         ))}
       </div>
 
-      {/* Clean Classic Center Table (No Table Melding — Only Teanc, Rupe & Șirul de Decart) */}
       <div
         style={{
           display: 'flex',
@@ -943,29 +924,27 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
         }}
       >
         <div style={{ display: 'flex', gap: 20, alignItems: 'center', flexWrap: 'wrap' }}>
-          {/* Stock */}
           <div style={{ textAlign: 'center' }}>
             <div style={{ fontSize: '0.75rem', color: 'var(--ink-3)', marginBottom: 8, fontWeight: 600 }}>
-              Stock ({stock.length})
+              Stock ({state.stock.length})
             </div>
             <button
               type="button"
               onClick={handleDrawStock}
-              disabled={phase !== 'draw'}
+              disabled={myPhase !== 'draw'}
               style={{
                 padding: 0,
                 borderRadius: 9,
-                boxShadow: phase === 'draw' ? '0 0 0 2px #F4F4F6' : undefined,
+                boxShadow: myPhase === 'draw' ? '0 0 0 2px #F4F4F6' : undefined,
               }}
             >
               <TileCard hidden />
             </button>
           </div>
 
-          {/* Discard + Take Discard + Drag-to-Discard Dropzone */}
           <div
             onDragOver={(e) => {
-              if (phase === 'discard' && dragFromSlot !== null) {
+              if (myPhase === 'discard' && dragFromSlot !== null) {
                 e.preventDefault();
                 setDragOverDiscard(true);
               }
@@ -974,7 +953,7 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
             onDrop={(e) => {
               e.preventDefault();
               setDragOverDiscard(false);
-              if (phase === 'discard' && dragFromSlot !== null) {
+              if (myPhase === 'discard' && dragFromSlot !== null) {
                 discardFromSlot(dragFromSlot);
               }
             }}
@@ -989,7 +968,7 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
             <div style={{ fontSize: '0.75rem', color: dragOverDiscard ? 'var(--accent)' : 'var(--ink-3)', marginBottom: 8, fontWeight: 600 }}>
               {dragOverDiscard
                 ? 'Release to Discard tile'
-                : phase === 'discard'
+                : myPhase === 'discard'
                 ? 'Last Discarded · Drag a tile here to discard'
                 : `Last Discarded ${topDiscard ? '· Click tile or Take Discard' : ''}`}
             </div>
@@ -997,11 +976,11 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
               <button
                 type="button"
                 onClick={handleDrawDiscard}
-                disabled={phase !== 'draw' || !topDiscard}
+                disabled={myPhase !== 'draw' || !topDiscard}
                 style={{
                   padding: 0,
                   borderRadius: 9,
-                  boxShadow: phase === 'draw' && topDiscard ? '0 0 0 2px #34D399' : undefined,
+                  boxShadow: myPhase === 'draw' && topDiscard ? '0 0 0 2px #34D399' : undefined,
                 }}
               >
                 {topDiscard ? (
@@ -1026,16 +1005,15 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
               <button
                 type="button"
                 className="btn btn-primary btn-sm"
-                disabled={phase !== 'draw' || !topDiscard}
+                disabled={myPhase !== 'draw' || !topDiscard}
                 onClick={handleDrawDiscard}
-                title="Take the last tile discarded by your opponent"
               >
                 Take Discard
               </button>
 
-              {discardPile.length > 1 && (
+              {state.discardPile.length > 1 && (
                 <div style={{ display: 'flex', gap: 4, opacity: 0.6 }}>
-                  {discardPile.slice(-4, -1).map((t) => (
+                  {state.discardPile.slice(-4, -1).map((t) => (
                     <TileCard key={t.id} tile={t} small />
                   ))}
                 </div>
@@ -1044,15 +1022,13 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           </div>
         </div>
 
-        {/* Classic Rules Hint */}
         <div style={{ maxWidth: 320, fontSize: '0.82rem', color: 'var(--ink-2)', lineHeight: 1.5 }}>
-          <strong style={{ color: 'var(--ink)' }}>Tile Rummy (106 tiles · 2 Jokers)</strong>
+          <strong style={{ color: 'var(--ink)' }}>Live 1v1 Tile Rummy (106 tiles · 2 Jokers)</strong>
           <br />
-          Arrange tiles across both rows (drag &amp; drop or click). Valid runs &amp; sets highlight green. When 14 tiles are valid, hit <strong>Close Board</strong>!
+          Arrange your rack anytime. On your turn, draw from Stock or Take Discard, then discard 1 tile or hit <strong>Close Board</strong>!
         </div>
       </div>
 
-      {/* Action Toolbar */}
       <div
         style={{
           display: 'flex',
@@ -1069,11 +1045,6 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
             className={`btn ${closingCandidate ? 'btn-success' : 'btn-secondary'}`}
             disabled={!closingCandidate}
             onClick={handleCloseOnBoard}
-            title={
-              closingCandidate
-                ? 'All 14 tiles form valid sets/runs — click to close the board and win!'
-                : 'Unlocks when 14 of your 15 tiles form valid runs & sets (15th tile is discarded).'
-            }
           >
             {closingCandidate
               ? '★ Close Board!'
@@ -1082,7 +1053,7 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           <button
             type="button"
             className="btn btn-primary"
-            disabled={phase !== 'discard' || selectedSlot === null}
+            disabled={myPhase !== 'discard' || selectedSlot === null}
             onClick={handleDiscardSelected}
           >
             Discard Selected
@@ -1102,7 +1073,6 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
         </div>
       </div>
 
-      {/* Authentic 2-Row Wooden Remi Stand */}
       <div className="remi-stand">
         {renderRow(0)}
         {renderRow(1)}
@@ -1114,11 +1084,11 @@ const RummyGame: React.FC<GameComponentProps> = ({ onFinish }) => {
 export const rummyModule = defineGameModule({
   id: 'rummy',
   title: 'Tile Rummy',
-  subtitle: '106 Tiles · 2 Jokers · 2-Row Rack',
+  subtitle: '106 Tiles · Live 1v1 · 2-Row Rack',
   category: 'Board',
   icon: '🀄',
   accent: '#10B981',
   estimatedTime: '3–6 min',
-  description: 'Classic 106-tile Rummy with 2 Jokers, 15 starting tiles, 2-row rack, and board close.',
+  description: 'Real-time 1v1 106-tile Rummy with 2 Jokers, 15 starting tiles, 2-row rack, and board close.',
   Component: RummyGame,
 });

@@ -1,114 +1,17 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
-import { Chess, type Move, type PieceSymbol, type Square } from 'chess.js';
+import { Chess, type Move, type Square } from 'chess.js';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
+import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 import { ChessPieceSvg } from './ChessPieces';
 
-const PIECE_VALUE: Record<PieceSymbol, number> = {
-  p: 100,
-  n: 320,
-  b: 330,
-  r: 500,
-  q: 900,
-  k: 20000,
-};
-
-const CENTER_BONUS = [
-  0, 0, 0, 0, 0, 0, 0, 0,
-  0, 4, 4, 4, 4, 4, 4, 0,
-  0, 4, 12, 16, 16, 12, 4, 0,
-  0, 6, 16, 26, 26, 16, 6, 0,
-  0, 6, 16, 26, 26, 16, 6, 0,
-  0, 4, 12, 16, 16, 12, 4, 0,
-  0, 4, 4, 4, 4, 4, 4, 0,
-  0, 0, 0, 0, 0, 0, 0, 0,
-];
-
-function evaluateBoard(game: Chess): number {
-  if (game.isCheckmate()) {
-    return game.turn() === 'w' ? -99999 : 99999;
-  }
-  if (game.isDraw()) return 0;
-
-  const board = game.board();
-  let score = 0;
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const piece = board[r][c];
-      if (!piece) continue;
-      const base = PIECE_VALUE[piece.type];
-      const pos = piece.type === 'k' ? 0 : CENTER_BONUS[r * 8 + c];
-      const pawnAdvance =
-        piece.type === 'p'
-          ? piece.color === 'w'
-            ? (6 - r) * 8
-            : (r - 1) * 8
-          : 0;
-      const val = base + pos + pawnAdvance;
-      score += piece.color === 'w' ? val : -val;
-    }
-  }
-  return score;
-}
-
-function pickBestBlackMove(fen: string): Move | null {
-  const game = new Chess(fen);
-  const moves = game.moves({ verbose: true });
-  if (moves.length === 0) return null;
-
-  moves.sort((a, b) => {
-    const scoreA = (a.captured ? PIECE_VALUE[a.captured] : 0) + (a.promotion ? 600 : 0);
-    const scoreB = (b.captured ? PIECE_VALUE[b.captured] : 0) + (b.promotion ? 600 : 0);
-    return scoreB - scoreA;
-  });
-
-  function minimax(depth: number, alpha: number, beta: number, maximizingWhite: boolean): number {
-    if (depth === 0 || game.isGameOver()) {
-      return evaluateBoard(game);
-    }
-    const legal = game.moves({ verbose: true });
-    if (maximizingWhite) {
-      let maxEval = -Infinity;
-      for (const m of legal) {
-        game.move(m);
-        const ev = minimax(depth - 1, alpha, beta, false);
-        game.undo();
-        if (ev > maxEval) maxEval = ev;
-        if (ev > alpha) alpha = ev;
-        if (beta <= alpha) break;
-      }
-      return maxEval;
-    } else {
-      let minEval = Infinity;
-      for (const m of legal) {
-        game.move(m);
-        const ev = minimax(depth - 1, alpha, beta, true);
-        game.undo();
-        if (ev < minEval) minEval = ev;
-        if (ev < beta) beta = ev;
-        if (beta <= alpha) break;
-      }
-      return minEval;
-    }
-  }
-
-  let bestScore = Infinity;
-  let bestMoves: Move[] = [];
-  const depth = moves.length > 34 ? 1 : 2;
-
-  for (const m of moves) {
-    game.move(m);
-    const ev = minimax(depth, -Infinity, Infinity, true);
-    game.undo();
-    if (ev < bestScore - 4) {
-      bestScore = ev;
-      bestMoves = [m];
-    } else if (Math.abs(ev - bestScore) <= 4) {
-      bestMoves.push(m);
-    }
-  }
-
-  return bestMoves[Math.floor(Math.random() * bestMoves.length)] || moves[0];
+interface ChessPvpState extends Record<string, unknown> {
+  fen: string;
+  lastMove: { from: Square; to: Square } | null;
+  moveLog: string[];
+  whiteTime: number;
+  blackTime: number;
+  drawOfferBy: 0 | 1 | null;
 }
 
 const FILES = ['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'];
@@ -121,25 +24,93 @@ function formatClock(seconds: number): string {
   return `${m}:${rem.toString().padStart(2, '0')}`;
 }
 
-const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
-  const chessRef = useRef(new Chess());
-  const [fen, setFen] = useState(() => chessRef.current.fen());
-  const [selectedSq, setSelectedSq] = useState<Square | null>(null);
-  const [cursorSq, setCursorSq] = useState<{ r: number; c: number } | null>(null);
-  const [lastMove, setLastMove] = useState<{ from: Square; to: Square } | null>(null);
-  const [aiThinking, setAiThinking] = useState(false);
-  const [whiteTime, setWhiteTime] = useState(180);
-  const [blackTime, setBlackTime] = useState(180);
-  const [moveLog, setMoveLog] = useState<string[]>([]);
-  const finishedRef = useRef(false);
+const ChessGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
+  const myColor: 'w' | 'b' = pvp.mySeat === 0 ? 'w' : 'b';
+  const { state, ready, remoteFinish, commitState } = usePvpState<ChessPvpState>(pvp, () => ({
+    fen: new Chess().fen(),
+    lastMove: null,
+    moveLog: [],
+    whiteTime: 180,
+    blackTime: 180,
+    drawOfferBy: null,
+  }));
 
-  const game = useMemo(() => new Chess(fen), [fen]);
+  const [selectedSq, setSelectedSq] = useState<Square | null>(null);
+  const [localClock, setLocalClock] = useState<{ w: number; b: number }>({ w: 180, b: 180 });
+  const finishedRef = useRef(false);
+  const prevMoveCountRef = useRef(0);
+
+  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string, details?: string) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    onFinish({ outcome, reason, details });
+  };
+
+  useEffect(() => {
+    if (!remoteFinish || finishedRef.current) return;
+    if (remoteFinish.winnerId === null) {
+      finishOnce('draw', remoteFinish.reason);
+    } else if (remoteFinish.winnerId === pvp.myId) {
+      finishOnce('win', remoteFinish.reason);
+    } else {
+      finishOnce('loss', remoteFinish.reason);
+    }
+  }, [remoteFinish, pvp.myId]);
+
+  useEffect(() => {
+    if (!state) return;
+    setLocalClock({ w: state.whiteTime, b: state.blackTime });
+    if (state.moveLog.length > prevMoveCountRef.current) {
+      sound.move();
+      prevMoveCountRef.current = state.moveLog.length;
+      setSelectedSq(null);
+    }
+  }, [state]);
+
+  const game = useMemo(() => new Chess(state?.fen), [state?.fen]);
   const board = game.board();
   const turn = game.turn();
   const inCheck = game.inCheck();
+  const isMyTurn = ready && turn === myColor && !finishedRef.current;
+
+  // Live blitz countdown
+  useEffect(() => {
+    if (!ready || !state) return;
+    const timer = window.setInterval(() => {
+      if (finishedRef.current) return;
+      setLocalClock((prev) => {
+        if (turn === 'w') {
+          if (prev.w <= 1) {
+            if (myColor === 'w') {
+              void commitState(
+                { ...state, whiteTime: 0 },
+                { winnerSeat: 1, reason: 'White ran out of time on the blitz clock.' }
+              );
+              finishOnce('loss', 'Time expired on your blitz clock.');
+            }
+            return { ...prev, w: 0 };
+          }
+          return { ...prev, w: prev.w - 1 };
+        } else {
+          if (prev.b <= 1) {
+            if (myColor === 'b') {
+              void commitState(
+                { ...state, blackTime: 0 },
+                { winnerSeat: 0, reason: 'Black ran out of time on the blitz clock.' }
+              );
+              finishOnce('loss', 'Time expired on your blitz clock.');
+            }
+            return { ...prev, b: 0 };
+          }
+          return { ...prev, b: prev.b - 1 };
+        }
+      });
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [ready, turn, state, myColor]);
 
   const legalTargets = useMemo(() => {
-    if (!selectedSq || turn !== 'w' || aiThinking || finishedRef.current) return new Map<Square, Move>();
+    if (!selectedSq || !isMyTurn) return new Map<Square, Move>();
     const moves = game.moves({ square: selectedSq, verbose: true });
     const map = new Map<Square, Move>();
     for (const m of moves) {
@@ -148,117 +119,63 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
       }
     }
     return map;
-  }, [game, selectedSq, turn, aiThinking]);
+  }, [game, selectedSq, isMyTurn]);
 
-  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string, details?: string) => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    onFinish({ outcome, reason, details });
-  };
-
-  const checkGameOver = (instance: Chess) => {
-    if (!instance.isGameOver()) return false;
-    if (instance.isCheckmate()) {
-      if (instance.turn() === 'b') {
-        finishOnce('win', 'Checkmate! You defeated the AI.', `${instance.history().length} plies`);
-      } else {
-        finishOnce('loss', 'Checkmate! AI won the match.', `${instance.history().length} plies`);
-      }
-      return true;
-    }
-    if (instance.isStalemate()) {
-      finishOnce('draw', 'Draw by stalemate.');
-      return true;
-    }
-    if (instance.isThreefoldRepetition()) {
-      finishOnce('draw', 'Draw by threefold repetition.');
-      return true;
-    }
-    if (instance.isInsufficientMaterial()) {
-      finishOnce('draw', 'Draw by insufficient material.');
-      return true;
-    }
-    finishOnce('draw', 'Draw by 50-move rule.');
-    return true;
-  };
-
-  useEffect(() => {
-    const timer = window.setInterval(() => {
-      if (finishedRef.current) return;
-      if (chessRef.current.turn() === 'w') {
-        setWhiteTime((prev) => {
-          if (prev <= 1) {
-            finishOnce('loss', 'Time expired on your blitz clock.');
-            return 0;
-          }
-          return prev - 1;
-        });
-      } else {
-        setBlackTime((prev) => {
-          if (prev <= 1) {
-            finishOnce('win', 'AI ran out of time!');
-            return 0;
-          }
-          return prev - 1;
-        });
-      }
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, []);
-
-  useEffect(() => {
-    if (turn !== 'b' || finishedRef.current) return;
-    setAiThinking(true);
-    const delay = window.setTimeout(() => {
-      if (finishedRef.current) return;
-      const best = pickBestBlackMove(chessRef.current.fen());
-      if (best) {
-        const applied = chessRef.current.move({
-          from: best.from,
-          to: best.to,
-          promotion: best.promotion || 'q',
-        });
-        if (applied) {
-          sound.move();
-          setLastMove({ from: applied.from, to: applied.to });
-          setMoveLog((prev) => [...prev, applied.san]);
-          setBlackTime((t) => t + 2);
-          setFen(chessRef.current.fen());
-          checkGameOver(chessRef.current);
-        }
-      }
-      setAiThinking(false);
-    }, 240);
-    return () => window.clearTimeout(delay);
-  }, [turn, fen]);
-
-  const executePlayerMove = (moveObj: Move) => {
-    const applied = chessRef.current.move({
+  const executeMove = (moveObj: Move) => {
+    if (!state || !isMyTurn) return;
+    const instance = new Chess(state.fen);
+    const applied = instance.move({
       from: moveObj.from,
       to: moveObj.to,
       promotion: moveObj.promotion ? 'q' : undefined,
     });
-    if (applied) {
-      sound.move();
-      setSelectedSq(null);
-      setLastMove({ from: applied.from, to: applied.to });
-      setMoveLog((prev) => [...prev, applied.san]);
-      setWhiteTime((t) => t + 2);
-      setFen(chessRef.current.fen());
-      checkGameOver(chessRef.current);
-    }
-  };
+    if (!applied) return;
 
-  const handleSquareClick = (sq: Square) => {
-    if (finishedRef.current || turn !== 'w' || aiThinking) return;
+    sound.move();
+    setSelectedSq(null);
 
-    if (selectedSq && legalTargets.has(sq)) {
-      executePlayerMove(legalTargets.get(sq)!);
+    const nextState: ChessPvpState = {
+      fen: instance.fen(),
+      lastMove: { from: applied.from, to: applied.to },
+      moveLog: [...state.moveLog, applied.san],
+      whiteTime: myColor === 'w' ? localClock.w + 2 : localClock.w,
+      blackTime: myColor === 'b' ? localClock.b + 2 : localClock.b,
+      drawOfferBy: null,
+    };
+
+    if (instance.isGameOver()) {
+      if (instance.isCheckmate()) {
+        const winnerSeat: 0 | 1 = myColor === 'w' ? 0 : 1;
+        void commitState(nextState, {
+          winnerSeat,
+          reason: `Checkmate! ${pvp.myName} won in ${nextState.moveLog.length} plies.`,
+        });
+        finishOnce('win', `Checkmate! You defeated ${pvp.opponentName}.`, `${nextState.moveLog.length} plies`);
+      } else {
+        const reason = instance.isStalemate()
+          ? 'Draw by stalemate.'
+          : instance.isThreefoldRepetition()
+          ? 'Draw by threefold repetition.'
+          : instance.isInsufficientMaterial()
+          ? 'Draw by insufficient material.'
+          : 'Draw by 50-move rule.';
+        void commitState(nextState, { winnerSeat: 'draw', reason });
+        finishOnce('draw', reason);
+      }
       return;
     }
 
+    void commitState(nextState);
+  };
+
+  const handleSquareClick = (sq: Square) => {
+    if (!isMyTurn) return;
+    if (selectedSq && legalTargets.has(sq)) {
+      executeMove(legalTargets.get(sq)!);
+      return;
+    }
     const piece = game.get(sq);
-    if (piece && piece.color === 'w') {
+    if (piece && piece.color === myColor) {
       sound.click();
       setSelectedSq(sq === selectedSq ? null : sq);
     } else {
@@ -266,62 +183,62 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     }
   };
 
-  const handleKeyDown = (e: React.KeyboardEvent) => {
-    const cur = cursorSq || { r: 6, c: 4 };
-    if (e.key === 'ArrowUp') {
-      e.preventDefault();
-      setCursorSq({ r: Math.max(0, cur.r - 1), c: cur.c });
-    } else if (e.key === 'ArrowDown') {
-      e.preventDefault();
-      setCursorSq({ r: Math.min(7, cur.r + 1), c: cur.c });
-    } else if (e.key === 'ArrowLeft') {
-      e.preventDefault();
-      setCursorSq({ r: cur.r, c: Math.max(0, cur.c - 1) });
-    } else if (e.key === 'ArrowRight') {
-      e.preventDefault();
-      setCursorSq({ r: cur.r, c: Math.min(7, cur.c + 1) });
-    } else if (e.key === 'Enter' || e.key === ' ') {
-      e.preventDefault();
-      const sq = `${FILES[cur.c]}${RANKS_DISPLAY[cur.r]}` as Square;
-      handleSquareClick(sq);
-    } else if (e.key === 'Escape') {
-      setSelectedSq(null);
+  const handleOfferOrAcceptDraw = () => {
+    if (!state || finishedRef.current) return;
+    sound.click();
+    if (state.drawOfferBy !== null && state.drawOfferBy !== pvp.mySeat) {
+      void commitState(
+        { ...state, drawOfferBy: null },
+        { winnerSeat: 'draw', reason: 'Both players agreed to a draw.' }
+      );
+      finishOnce('draw', 'Both players agreed to a draw.');
+    } else {
+      void commitState({ ...state, drawOfferBy: pvp.mySeat });
     }
   };
+
+  if (!ready || !state) {
+    return (
+      <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
+        Syncing live 1v1 Chess board with {pvp.opponentName}...
+      </div>
+    );
+  }
+
+  const rowOrder = myColor === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+  const colOrder = myColor === 'w' ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+  const oppClock = myColor === 'w' ? localClock.b : localClock.w;
+  const myClock = myColor === 'w' ? localClock.w : localClock.b;
 
   return (
     <div className="game-surface">
       <div className="game-status-bar">
         <div className="status-pill">
-          <span className={`status-dot ${turn === 'w' ? 'turn-player' : 'turn-ai'}`} />
+          <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
           <span>
-            {turn === 'w'
+            {isMyTurn
               ? inCheck
-                ? 'Your turn — Check'
-                : 'Your turn (White)'
-              : 'AI is thinking (Black)...'}
+                ? `Your turn (${myColor === 'w' ? 'White' : 'Black'}) — Check!`
+                : `Your turn (${myColor === 'w' ? 'White' : 'Black'})`
+              : `Waiting for ${pvp.opponentName}...`}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 10, alignItems: 'center' }}>
           <div
             className="elo-pill mono"
             style={{
-              borderColor: turn === 'b' ? '#111111' : undefined,
-              background: turn === 'b' ? '#111111' : undefined,
-              color: turn === 'b' ? '#FFFFFF' : undefined,
+              borderColor: !isMyTurn ? 'var(--accent)' : undefined,
             }}
           >
-            AI · {formatClock(blackTime)}
+            {pvp.opponentName} · {formatClock(oppClock)}
           </div>
           <div
             className="elo-pill mono"
             style={{
-              borderColor: turn === 'w' ? '#111111' : undefined,
-              background: turn === 'w' ? '#111111' : undefined,
-              color: turn === 'w' ? '#FFFFFF' : undefined,
+              borderColor: isMyTurn ? 'var(--accent)' : undefined,
             }}
           >
-            You · {formatClock(whiteTime)}
+            You · {formatClock(myClock)}
           </div>
         </div>
       </div>
@@ -335,11 +252,8 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           justifyContent: 'center',
         }}
       >
-        {/* 8x8 Editorial Walnut & Ivory Chessboard */}
         <div
-          tabIndex={0}
-          onKeyDown={handleKeyDown}
-          aria-label="Chessboard, click or use arrow keys and Enter to move"
+          aria-label="Live 1v1 Chessboard"
           style={{
             display: 'grid',
             gridTemplateColumns: 'repeat(8, minmax(0, 1fr))',
@@ -352,15 +266,15 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
             userSelect: 'none',
           }}
         >
-          {board.map((row, r) =>
-            row.map((piece, c) => {
+          {rowOrder.map((r, dispR) =>
+            colOrder.map((c, dispC) => {
+              const piece = board[r][c];
               const sq = `${FILES[c]}${RANKS_DISPLAY[r]}` as Square;
               const isLight = (r + c) % 2 === 0;
               const isSelected = selectedSq === sq;
               const isTarget = legalTargets.has(sq);
-              const isLast = lastMove && (lastMove.from === sq || lastMove.to === sq);
+              const isLast = state.lastMove && (state.lastMove.from === sq || state.lastMove.to === sq);
               const isKingInCheck = inCheck && piece?.type === 'k' && piece.color === turn;
-              const isCursor = cursorSq && cursorSq.r === r && cursorSq.c === c;
 
               let bg = isLight ? '#EFECE4' : '#B5A287';
               if (isLast) bg = isLight ? '#ECE3B8' : '#C7BA76';
@@ -383,18 +297,14 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
                     placeItems: 'center',
                     padding: 0,
                     cursor:
-                      (piece && piece.color === 'w' && turn === 'w') || isTarget
+                      (piece && piece.color === myColor && isMyTurn) || isTarget
                         ? 'pointer'
                         : 'default',
-                    boxShadow: isSelected
-                      ? 'inset 0 0 0 2.5px #16794B'
-                      : isCursor
-                      ? 'inset 0 0 0 2px #111111'
-                      : undefined,
+                    boxShadow: isSelected ? 'inset 0 0 0 2.5px #16794B' : undefined,
                     transition: 'background 0.12s ease',
                   }}
                 >
-                  {c === 0 && (
+                  {dispC === 0 && (
                     <span
                       className="mono"
                       style={{
@@ -410,7 +320,7 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
                       {RANKS_DISPLAY[r]}
                     </span>
                   )}
-                  {r === 7 && (
+                  {dispR === 7 && (
                     <span
                       className="mono"
                       style={{
@@ -458,7 +368,6 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           )}
         </div>
 
-        {/* Clean Move History Sidebar */}
         <div
           style={{
             background: 'var(--surface-subtle)',
@@ -468,12 +377,12 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           }}
         >
           <div style={{ fontWeight: 700, fontSize: '0.9rem', marginBottom: 10 }}>
-            Move List · 3+2 Blitz
+            Live 1v1 Move List · 3+2 Blitz
           </div>
           <div
             className="mono"
             style={{
-              maxHeight: 320,
+              maxHeight: 300,
               overflowY: 'auto',
               display: 'grid',
               gridTemplateColumns: '1fr 1fr',
@@ -482,12 +391,12 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
               color: 'var(--ink-2)',
             }}
           >
-            {moveLog.length === 0 ? (
+            {state.moveLog.length === 0 ? (
               <span style={{ color: 'var(--ink-3)', gridColumn: '1 / -1', fontFamily: 'var(--font-sans)' }}>
-                Select a White piece to see legal moves.
+                {isMyTurn ? 'Make your opening move.' : `Waiting for ${pvp.opponentName} to open.`}
               </span>
             ) : (
-              moveLog.map((san, idx) => (
+              state.moveLog.map((san, idx) => (
                 <div key={`${san}-${idx}`}>
                   {idx % 2 === 0 ? `${Math.floor(idx / 2) + 1}. ` : ''}
                   <strong style={{ color: 'var(--ink)' }}>{san}</strong>
@@ -496,13 +405,20 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
             )}
           </div>
           <div style={{ marginTop: 18, paddingTop: 14, borderTop: '1px solid var(--border)' }}>
-            <button
-              type="button"
-              className="btn btn-secondary btn-sm"
-              onClick={() => finishOnce('draw', 'Agreed to a draw.')}
-            >
-              Offer Draw
-            </button>
+            {state.drawOfferBy !== null && state.drawOfferBy !== pvp.mySeat ? (
+              <button type="button" className="btn btn-primary btn-sm" onClick={handleOfferOrAcceptDraw}>
+                Accept Draw Offer
+              </button>
+            ) : (
+              <button
+                type="button"
+                className="btn btn-secondary btn-sm"
+                disabled={state.drawOfferBy === pvp.mySeat}
+                onClick={handleOfferOrAcceptDraw}
+              >
+                {state.drawOfferBy === pvp.mySeat ? 'Draw Offered...' : 'Offer Draw'}
+              </button>
+            )}
           </div>
         </div>
       </div>
@@ -513,11 +429,11 @@ const ChessGame: React.FC<GameComponentProps> = ({ onFinish }) => {
 export const chessModule = defineGameModule({
   id: 'chess',
   title: 'Chess Blitz',
-  subtitle: '8×8 Standard · 3+2 Clock',
+  subtitle: '8×8 Live 1v1 · 3+2 Clock',
   category: 'Strategy',
   icon: '♞',
   accent: '#111111',
   estimatedTime: '2–5 min',
-  description: 'Standard 8×8 blitz with crisp Staunton pieces and a tactical minimax AI.',
+  description: 'Real-time 1v1 8×8 blitz chess with crisp Staunton pieces and synced 3+2 clocks.',
   Component: ChessGame,
 });

@@ -1,8 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { defineGameModule, type GameComponentProps } from '../../core/types';
+import { usePvpState } from '../../core/pvp';
 import { sound } from '../../core/sound';
 
-// 0 = empty, 1 = player (vermilion, moves up), 2 = player king, -1 = AI (chalk/slate, moves down), -2 = AI king
+// 0 = empty, 1 = Seat 0 (vermilion, moves up), 2 = Seat 0 king, -1 = Seat 1 (ivory, moves down), -2 = Seat 1 king
 type Piece = 0 | 1 | 2 | -1 | -2;
 type Board = Piece[][];
 
@@ -12,6 +13,12 @@ interface CheckersMove {
   toR: number;
   toC: number;
   captured?: { r: number; c: number };
+}
+
+interface CheckersPvpState extends Record<string, unknown> {
+  board: Board;
+  turnSeat: 0 | 1;
+  chainPiece: { r: number; c: number } | null;
 }
 
 function createInitialBoard(): Board {
@@ -38,7 +45,7 @@ function getDirections(piece: Piece): Array<[number, number]> {
 function getPieceCaptures(board: Board, r: number, c: number): CheckersMove[] {
   const p = board[r][c];
   if (p === 0) return [];
-  const isPlayer = p > 0;
+  const isSeat0 = p > 0;
   const moves: CheckersMove[] = [];
   for (const [dr, dc] of getDirections(p)) {
     const midR = r + dr;
@@ -47,21 +54,22 @@ function getPieceCaptures(board: Board, r: number, c: number): CheckersMove[] {
     const toC = c + dc * 2;
     if (toR < 0 || toR >= 8 || toC < 0 || toC >= 8) continue;
     const mid = board[midR][midC];
-    if (mid !== 0 && (mid > 0) !== isPlayer && board[toR][toC] === 0) {
+    if (mid !== 0 && (mid > 0) !== isSeat0 && board[toR][toC] === 0) {
       moves.push({ fromR: r, fromC: c, toR, toC, captured: { r: midR, c: midC } });
     }
   }
   return moves;
 }
 
-function getAllMoves(board: Board, forPlayer: boolean): CheckersMove[] {
+function getAllMoves(board: Board, seat: 0 | 1): CheckersMove[] {
+  const isSeat0 = seat === 0;
   const captures: CheckersMove[] = [];
   const quiets: CheckersMove[] = [];
 
   for (let r = 0; r < 8; r++) {
     for (let c = 0; c < 8; c++) {
       const p = board[r][c];
-      if (p === 0 || (p > 0) !== forPlayer) continue;
+      if (p === 0 || (p > 0) !== isSeat0) continue;
       captures.push(...getPieceCaptures(board, r, c));
       for (const [dr, dc] of getDirections(p)) {
         const toR = r + dr;
@@ -94,136 +102,95 @@ function applyCheckersMove(board: Board, move: CheckersMove): { next: Board; pro
   return { next, promoted };
 }
 
-function evaluateBoard(board: Board): number {
-  let score = 0;
-  for (let r = 0; r < 8; r++) {
-    for (let c = 0; c < 8; c++) {
-      const p = board[r][c];
-      if (p === -1) score += 10 + r * 0.6;
-      else if (p === -2) score += 18;
-      else if (p === 1) score -= 10 + (7 - r) * 0.6;
-      else if (p === 2) score -= 18;
+function countPieces(b: Board) {
+  let s0 = 0;
+  let s1 = 0;
+  for (const row of b) {
+    for (const cell of row) {
+      if (cell > 0) s0++;
+      else if (cell < 0) s1++;
     }
   }
-  return score;
+  return { s0, s1 };
 }
 
-function pickBestAiMove(board: Board): CheckersMove | null {
-  const moves = getAllMoves(board, false);
-  if (moves.length === 0) return null;
+const CheckersGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
+  const { state, ready, remoteFinish, commitState } = usePvpState<CheckersPvpState>(pvp, () => ({
+    board: createInitialBoard(),
+    turnSeat: 0,
+    chainPiece: null,
+  }));
 
-  function minimax(b: Board, depth: number, alpha: number, beta: number, aiTurn: boolean): number {
-    const legal = getAllMoves(b, !aiTurn);
-    if (legal.length === 0) return aiTurn ? -9999 : 9999;
-    if (depth === 0) return evaluateBoard(b);
-
-    if (aiTurn) {
-      let best = -Infinity;
-      for (const m of legal) {
-        const { next } = applyCheckersMove(b, m);
-        const ev = minimax(next, depth - 1, alpha, beta, false);
-        if (ev > best) best = ev;
-        if (ev > alpha) alpha = ev;
-        if (beta <= alpha) break;
-      }
-      return best;
-    } else {
-      let best = Infinity;
-      for (const m of legal) {
-        const { next } = applyCheckersMove(b, m);
-        const ev = minimax(next, depth - 1, alpha, beta, true);
-        if (ev < best) best = ev;
-        if (ev < beta) beta = ev;
-        if (beta <= alpha) break;
-      }
-      return best;
-    }
-  }
-
-  let bestScore = -Infinity;
-  let bestMove = moves[0];
-  for (const m of moves) {
-    const { next } = applyCheckersMove(board, m);
-    const sc = minimax(next, 3, -Infinity, Infinity, false);
-    if (sc > bestScore) {
-      bestScore = sc;
-      bestMove = m;
-    }
-  }
-  return bestMove;
-}
-
-const CheckersGame: React.FC<GameComponentProps> = ({ onFinish }) => {
-  const [board, setBoard] = useState<Board>(() => createInitialBoard());
-  const [turn, setTurn] = useState<'player' | 'ai'>('player');
   const [selected, setSelected] = useState<{ r: number; c: number } | null>(null);
-  const [chainPiece, setChainPiece] = useState<{ r: number; c: number } | null>(null);
   const finishedRef = useRef(false);
 
-  const playerMoves = useMemo(() => {
-    if (turn !== 'player') return [];
-    if (chainPiece) return getPieceCaptures(board, chainPiece.r, chainPiece.c);
-    return getAllMoves(board, true);
-  }, [board, turn, chainPiece]);
+  const finishOnce = (outcome: 'win' | 'loss' | 'draw', reason: string) => {
+    if (finishedRef.current) return;
+    finishedRef.current = true;
+    window.setTimeout(() => onFinish({ outcome, reason }), 350);
+  };
+
+  useEffect(() => {
+    if (!remoteFinish || finishedRef.current) return;
+    if (remoteFinish.winnerId === null) finishOnce('draw', remoteFinish.reason);
+    else if (remoteFinish.winnerId === pvp.myId) finishOnce('win', remoteFinish.reason);
+    else finishOnce('loss', remoteFinish.reason);
+  }, [remoteFinish, pvp.myId]);
+
+  const isMyTurn = ready && state?.turnSeat === pvp.mySeat && !finishedRef.current;
+
+  const myMoves = useMemo(() => {
+    if (!state || !isMyTurn) return [];
+    if (state.chainPiece) return getPieceCaptures(state.board, state.chainPiece.r, state.chainPiece.c);
+    return getAllMoves(state.board, pvp.mySeat);
+  }, [state, isMyTurn, pvp.mySeat]);
 
   const targetsForSelected = useMemo(() => {
     if (!selected) return [];
-    return playerMoves.filter((m) => m.fromR === selected.r && m.fromC === selected.c);
-  }, [playerMoves, selected]);
-
-  const finishOnce = (outcome: 'win' | 'loss', reason: string) => {
-    if (finishedRef.current) return;
-    finishedRef.current = true;
-    window.setTimeout(() => onFinish({ outcome, reason }), 500);
-  };
-
-  const countPieces = (b: Board) => {
-    let p = 0;
-    let a = 0;
-    for (const row of b) {
-      for (const cell of row) {
-        if (cell > 0) p++;
-        else if (cell < 0) a++;
-      }
-    }
-    return { p, a };
-  };
+    return myMoves.filter((m) => m.fromR === selected.r && m.fromC === selected.c);
+  }, [myMoves, selected]);
 
   const handleSquareClick = (r: number, c: number) => {
-    if (turn !== 'player' || finishedRef.current) return;
+    if (!state || !isMyTurn) return;
 
     const chosenMove = targetsForSelected.find((m) => m.toR === r && m.toC === c);
     if (chosenMove) {
       sound.move();
-      const { next, promoted } = applyCheckersMove(board, chosenMove);
-      setBoard(next);
+      const { next, promoted } = applyCheckersMove(state.board, chosenMove);
 
-      // Multi-jump check
       if (chosenMove.captured && !promoted) {
         const moreJumps = getPieceCaptures(next, chosenMove.toR, chosenMove.toC);
         if (moreJumps.length > 0) {
-          setChainPiece({ r: chosenMove.toR, c: chosenMove.toC });
           setSelected({ r: chosenMove.toR, c: chosenMove.toC });
+          void commitState({
+            board: next,
+            turnSeat: pvp.mySeat,
+            chainPiece: { r: chosenMove.toR, c: chosenMove.toC },
+          });
           return;
         }
       }
 
-      setChainPiece(null);
       setSelected(null);
+      const nextSeat: 0 | 1 = pvp.mySeat === 0 ? 1 : 0;
+      const oppLegal = getAllMoves(next, nextSeat);
+      const { s0, s1 } = countPieces(next);
+      const oppCount = nextSeat === 0 ? s0 : s1;
 
-      const aiLegal = getAllMoves(next, false);
-      const { a } = countPieces(next);
-      if (a === 0 || aiLegal.length === 0) {
-        finishOnce('win', 'All opponent pieces captured or blocked!');
+      if (oppCount === 0 || oppLegal.length === 0) {
+        const reason = `${pvp.myName} captured or blocked all opponent pieces!`;
+        void commitState({ board: next, turnSeat: nextSeat, chainPiece: null }, { winnerSeat: pvp.mySeat, reason });
+        finishOnce('win', reason);
         return;
       }
-      setTurn('ai');
+
+      void commitState({ board: next, turnSeat: nextSeat, chainPiece: null });
       return;
     }
 
-    if (chainPiece) return;
+    if (state.chainPiece) return;
 
-    const hasMovesFromHere = playerMoves.some((m) => m.fromR === r && m.fromC === c);
+    const hasMovesFromHere = myMoves.some((m) => m.fromR === r && m.fromC === c);
     if (hasMovesFromHere) {
       sound.click();
       setSelected(selected && selected.r === r && selected.c === c ? null : { r, c });
@@ -232,77 +199,39 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish }) => {
     }
   };
 
-  useEffect(() => {
-    if (turn !== 'ai' || finishedRef.current) return;
+  if (!ready || !state) {
+    return (
+      <div className="game-surface" style={{ textAlign: 'center', padding: 48, color: 'var(--ink-2)' }}>
+        Syncing live 1v1 Checkers board with {pvp.opponentName}...
+      </div>
+    );
+  }
 
-    let cancelled = false;
-    let working = board;
-
-    const runStep = (forcedFrom: { r: number; c: number } | null) => {
-      if (cancelled || finishedRef.current) return;
-      const move = forcedFrom
-        ? getPieceCaptures(working, forcedFrom.r, forcedFrom.c)[0] || null
-        : pickBestAiMove(working);
-
-      if (!move) {
-        if (forcedFrom) {
-          setTurn('player');
-        } else {
-          finishOnce('win', 'AI has no legal moves left!');
-        }
-        return;
-      }
-
-      const { next, promoted } = applyCheckersMove(working, move);
-      working = next;
-      sound.move();
-      setBoard(working);
-
-      if (move.captured && !promoted) {
-        const nextJumps = getPieceCaptures(working, move.toR, move.toC);
-        if (nextJumps.length > 0) {
-          window.setTimeout(() => runStep({ r: move.toR, c: move.toC }), 360);
-          return;
-        }
-      }
-
-      const pLegal = getAllMoves(working, true);
-      const { p } = countPieces(working);
-      if (p === 0 || pLegal.length === 0) {
-        finishOnce('loss', 'You have no pieces or legal moves left.');
-        return;
-      }
-      setTurn('player');
-    };
-
-    const timer = window.setTimeout(() => runStep(null), 380);
-    return () => {
-      cancelled = true;
-      window.clearTimeout(timer);
-    };
-  }, [turn]);
-
-  const counts = countPieces(board);
-  const mustCapture = turn === 'player' && playerMoves.some((m) => m.captured);
+  const counts = countPieces(state.board);
+  const myCount = pvp.mySeat === 0 ? counts.s0 : counts.s1;
+  const oppCount = pvp.mySeat === 0 ? counts.s1 : counts.s0;
+  const mustCapture = isMyTurn && myMoves.some((m) => m.captured);
+  const rowOrder = pvp.mySeat === 0 ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
+  const colOrder = pvp.mySeat === 0 ? [0, 1, 2, 3, 4, 5, 6, 7] : [7, 6, 5, 4, 3, 2, 1, 0];
 
   return (
     <div className="game-surface">
       <div className="game-status-bar">
         <div className="status-pill">
-          <span className={`status-dot ${turn === 'player' ? 'turn-player' : 'turn-ai'}`} />
+          <span className={`status-dot ${isMyTurn ? 'turn-player' : 'turn-ai'}`} />
           <span>
-            {turn === 'player'
-              ? chainPiece
+            {isMyTurn
+              ? state.chainPiece
                 ? 'Multi-jump! Continue capturing.'
                 : mustCapture
                 ? 'Your turn — Capture is mandatory!'
-                : 'Your turn (Vermilion)'
-              : 'AI is moving (Ivory)...'}
+                : `Your turn (${pvp.mySeat === 0 ? 'Vermilion' : 'Ivory'})`
+              : `Waiting for ${pvp.opponentName}...`}
           </span>
         </div>
         <div style={{ display: 'flex', gap: 10 }}>
-          <span className="elo-pill mono">You · {counts.p}</span>
-          <span className="elo-pill mono">AI · {counts.a}</span>
+          <span className="elo-pill mono">You · {myCount}</span>
+          <span className="elo-pill mono">{pvp.opponentName} · {oppCount}</span>
         </div>
       </div>
 
@@ -319,12 +248,13 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish }) => {
           border: '1px solid var(--border-strong)',
         }}
       >
-        {board.map((row, r) =>
-          row.map((cell, c) => {
+        {rowOrder.map((r) =>
+          colOrder.map((c) => {
+            const cell = state.board[r][c];
             const dark = (r + c) % 2 === 1;
             const isSel = selected && selected.r === r && selected.c === c;
             const isTarget = targetsForSelected.some((m) => m.toR === r && m.toC === c);
-            const movable = turn === 'player' && playerMoves.some((m) => m.fromR === r && m.fromC === c);
+            const movable = isMyTurn && myMoves.some((m) => m.fromR === r && m.fromC === c);
 
             return (
               <button
@@ -393,11 +323,11 @@ const CheckersGame: React.FC<GameComponentProps> = ({ onFinish }) => {
 export const checkersModule = defineGameModule({
   id: 'checkers',
   title: 'Checkers',
-  subtitle: '8×8 Classic · Multi-Jump',
+  subtitle: '8×8 Live 1v1 · Multi-Jump',
   category: 'Board',
   icon: '⛀',
   accent: '#E55336',
   estimatedTime: '2–4 min',
-  description: '1v1 classic 8×8 checkers with mandatory captures, multi-jumps, and King crowns.',
+  description: 'Real-time 1v1 8×8 checkers with mandatory captures, multi-jumps, and King crowns.',
   Component: CheckersGame,
 });
