@@ -8,6 +8,10 @@ import {
   type PartyLobbyRow,
   updatePartyLobby,
 } from '../core/party';
+import {
+  type CloudFriendRequestItem,
+  fetchCloudFriendsAndRequests,
+} from '../core/supabase';
 import { sound } from '../core/sound';
 
 interface PartyLobbyModalProps {
@@ -25,8 +29,23 @@ export const PartyLobbyModal: React.FC<PartyLobbyModalProps> = ({
 }) => {
   const [lobby, setLobby] = useState<PartyLobbyRow | null>(null);
   const [busy, setBusy] = useState(false);
+  const [cloudFriends, setCloudFriends] = useState<CloudFriendRequestItem[]>([]);
+  const [loadingFriends, setLoadingFriends] = useState(true);
 
   const isHost = lobby?.host_id === profile.accountId;
+
+  useEffect(() => {
+    let active = true;
+    setLoadingFriends(true);
+    void fetchCloudFriendsAndRequests(profile.accountId).then((res) => {
+      if (!active) return;
+      setCloudFriends(res.accepted);
+      setLoadingFriends(false);
+    });
+    return () => {
+      active = false;
+    };
+  }, [profile.accountId]);
 
   useEffect(() => {
     let active = true;
@@ -232,19 +251,24 @@ export const PartyLobbyModal: React.FC<PartyLobbyModalProps> = ({
               </div>
             </div>
 
-            {/* HOST FRIEND INVITE LIST */}
+            {/* HOST FRIEND INVITE LIST (Loaded live from Supabase Friends) */}
             {isHost && lobby.players.length < 4 && (
               <div style={{ marginBottom: 16 }}>
                 <div style={{ fontSize: '0.76rem', fontWeight: 700, color: 'var(--ink-3)', marginBottom: 8, textTransform: 'uppercase', letterSpacing: '0.06em' }}>
-                  Invite Friends to Party
+                  Invite Friends to Party ({cloudFriends.length})
                 </div>
-                {profile.friends.length === 0 ? (
+                {loadingFriends ? (
                   <div style={{ fontSize: '0.82rem', color: 'var(--ink-3)' }}>
-                    Add friends in the Friends tab to invite them here.
+                    Loading your friends list...
+                  </div>
+                ) : cloudFriends.length === 0 ? (
+                  <div style={{ fontSize: '0.82rem', color: 'var(--ink-3)' }}>
+                    No accepted friends yet. Add friends in the Friends tab to invite them here.
                   </div>
                 ) : (
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 160, overflowY: 'auto' }}>
-                    {profile.friends.map((f) => {
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 180, overflowY: 'auto' }}>
+                    {cloudFriends.map((item) => {
+                      const f = item.otherPlayer;
                       const alreadyIn = lobby.players.some((p) => p.id === f.id);
                       const alreadyInvited = lobby.invited_ids.includes(f.id);
                       return (
