@@ -295,9 +295,51 @@ export async function fetchCloudLeaderboard(): Promise<PlayerProfile[]> {
     .select('*')
     .eq('is_banned', false)
     .order('elo', { ascending: false })
-    .limit(100);
+    .limit(1000);
   if (error || !data) return [];
   return (data as CloudProfileRow[]).map((r) => rowToPlayerProfile(r));
+}
+
+export async function fetchBlockedUserIds(userId: string): Promise<string[]> {
+  if (!supabase) return [];
+  const { data, error } = await supabase
+    .from('blocked_users')
+    .select('blocked_id')
+    .eq('blocker_id', userId);
+  if (error || !data) return [];
+  return data.map((r) => r.blocked_id as string);
+}
+
+export async function blockCloudUser(
+  blockerId: string,
+  blockedId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Not configured' };
+  const { error } = await supabase
+    .from('blocked_users')
+    .upsert({ blocker_id: blockerId, blocked_id: blockedId }, { onConflict: 'blocker_id,blocked_id' });
+  if (error) return { ok: false, error: error.message };
+  // Also remove any existing friend request or friendship between the two
+  await supabase
+    .from('friend_requests')
+    .delete()
+    .or(
+      `and(sender_id.eq.${blockerId},receiver_id.eq.${blockedId}),and(sender_id.eq.${blockedId},receiver_id.eq.${blockerId})`
+    );
+  return { ok: true };
+}
+
+export async function unblockCloudUser(
+  blockerId: string,
+  blockedId: string
+): Promise<{ ok: boolean; error?: string }> {
+  if (!supabase) return { ok: false, error: 'Not configured' };
+  const { error } = await supabase
+    .from('blocked_users')
+    .delete()
+    .eq('blocker_id', blockerId)
+    .eq('blocked_id', blockedId);
+  return error ? { ok: false, error: error.message } : { ok: true };
 }
 
 export async function searchCloudPlayers(query: string): Promise<CloudProfileRow[]> {

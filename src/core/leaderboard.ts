@@ -53,16 +53,20 @@ function profileToGlobalEntry(acc: PlayerProfile, activeAccountId: string): Omit
   };
 }
 
-export function getGlobalTop100(profile: PlayerProfile, allAccounts: PlayerProfile[] = [profile]): LeaderboardEntry[] {
+export function getAllRankedPlayers(profile: PlayerProfile, allAccounts: PlayerProfile[] = [profile]): LeaderboardEntry[] {
   const accounts = allAccounts.length > 0 ? allAccounts : [profile];
   const merged = accounts
     .map((acc) => profileToGlobalEntry(acc, profile.accountId))
     .sort((a, b) => b.elo - a.elo || b.wins - a.wins);
 
-  return merged.slice(0, 100).map((item, idx) => ({
+  return merged.map((item, idx) => ({
     ...item,
     rank: idx + 1,
   }));
+}
+
+export function getGlobalTop100(profile: PlayerProfile, allAccounts: PlayerProfile[] = [profile]): LeaderboardEntry[] {
+  return getAllRankedPlayers(profile, allAccounts).slice(0, 100);
 }
 
 export function getPerGameTop100(

@@ -71,21 +71,6 @@ export const GAME_QUICK_TIPS: Record<string, GameQuickTip> = {
       </svg>
     ),
   },
-  backgammon: {
-    sentence: 'Roll dice, race all 15 checkers into your home quadrant, and bear them off first.',
-    diagram: (
-      <svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true">
-        <rect x="2" y="2" width="116" height="30" rx="6" fill="#1A1917" stroke="#2F2D28" />
-        <polygon points="10,4 28,4 19,28" fill="#5C4B3B" />
-        <polygon points="34,4 52,4 43,28" fill="#35322F" />
-        <circle cx="19" cy="11" r="6" fill="#FFFFFF" />
-        <rect x="68" y="8" width="18" height="18" rx="4" fill="#FFF" />
-        <text x="73" y="21" fill="#111" fontSize="11" fontWeight="800">6</text>
-        <rect x="92" y="8" width="18" height="18" rx="4" fill="#FFF" />
-        <text x="97" y="21" fill="#111" fontSize="11" fontWeight="800">5</text>
-      </svg>
-    ),
-  },
   rummy: {
     sentence: 'Arrange 14 tiles into valid runs (3+ same color) or sets (3–4 same number) and Close Board.',
     diagram: (

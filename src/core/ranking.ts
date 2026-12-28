@@ -860,7 +860,6 @@ const GAME_ELO_K: Record<string, { k: number; xpWin: number }> = {
   chess: { k: 38, xpWin: 55 },
   checkers: { k: 34, xpWin: 48 },
   othello: { k: 34, xpWin: 48 },
-  backgammon: { k: 34, xpWin: 48 },
   rummy: { k: 36, xpWin: 52 },
   blackjack: { k: 32, xpWin: 46 },
   connect4: { k: 26, xpWin: 40 },

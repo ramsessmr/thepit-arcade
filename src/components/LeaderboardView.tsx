@@ -1,7 +1,9 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { ArrowDownToLine, Search } from 'lucide-react';
 import { getFrameById, type PlayerProfile } from '../core/ranking';
-import { getGlobalTop100 } from '../core/leaderboard';
+import { getAllRankedPlayers } from '../core/leaderboard';
+import { PlayerProfileModal } from './PlayerProfileModal';
+import { sound } from '../core/sound';
 
 interface LeaderboardViewProps {
   profile: PlayerProfile;
@@ -10,23 +12,32 @@ interface LeaderboardViewProps {
 
 export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAccounts }) => {
   const [query, setQuery] = useState('');
+  const [selectedPlayer, setSelectedPlayer] = useState<{ profile: PlayerProfile; rank: number } | null>(null);
   const userRowRef = useRef<HTMLTableRowElement | null>(null);
   const tableScrollRef = useRef<HTMLDivElement | null>(null);
 
-  const entries = useMemo(() => getGlobalTop100(profile, allAccounts), [profile, allAccounts]);
+  const allEntries = useMemo(() => getAllRankedPlayers(profile, allAccounts), [profile, allAccounts]);
+  const accountById = useMemo(() => {
+    const map = new Map<string, PlayerProfile>();
+    for (const acc of allAccounts) map.set(acc.accountId, acc);
+    map.set(profile.accountId, profile);
+    return map;
+  }, [allAccounts, profile]);
 
-  const userEntry = useMemo(() => entries.find((e) => e.isUser), [entries]);
+  const userEntry = useMemo(() => allEntries.find((e) => e.isUser), [allEntries]);
 
+  // Default view = Top 100; searching filters across ALL registered players!
   const filteredEntries = useMemo(() => {
     const q = query.trim().toLowerCase();
-    if (!q) return entries;
-    return entries.filter(
+    if (!q) return allEntries.slice(0, 100);
+    return allEntries.filter(
       (e) =>
         e.displayName.toLowerCase().includes(q) ||
+        e.tag.toLowerCase().includes(q) ||
         e.titleLabel.toLowerCase().includes(q) ||
         e.tier.name.toLowerCase().includes(q)
     );
-  }, [entries, query]);
+  }, [allEntries, query]);
 
   const scrollToUser = () => {
     setQuery('');
@@ -61,7 +72,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
             Global Top 100
           </h2>
           <p style={{ margin: 0, color: 'var(--ink-2)', fontSize: '0.9rem' }}>
-            Live standings across ThePit ranked strictly by Global ELO.
+            Showing Top 100 by ELO — search to find any of the {allEntries.length} registered players. Click any player to view profile.
           </p>
         </div>
 
@@ -72,7 +83,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
               <span className="rank-metric-value" style={{ fontSize: '1.25rem' }}>
                 #{userEntry.rank}{' '}
                 <span style={{ color: 'var(--ink-3)', fontWeight: 500, fontSize: '0.88rem' }}>
-                  / {entries.length}
+                  / {allEntries.length}
                 </span>
               </span>
             </div>
@@ -114,7 +125,7 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
           <input
             type="text"
             className="text-input"
-            placeholder="Filter player or tier..."
+            placeholder="Search any player, #TAG or tier..."
             value={query}
             onChange={(e) => setQuery(e.target.value)}
             style={{ padding: '7px 11px 7px 32px', fontSize: '0.84rem' }}
@@ -148,6 +159,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
                     key={entry.id}
                     ref={entry.isUser ? userRowRef : undefined}
                     className={entry.isUser ? 'row-user' : undefined}
+                    onClick={() => {
+                      const target = accountById.get(entry.id);
+                      if (target) {
+                        sound.click();
+                        setSelectedPlayer({ profile: target, rank: entry.rank });
+                      }
+                    }}
+                    style={{ cursor: 'pointer' }}
+                    title="Click to inspect full player profile"
                   >
                     <td className="mono" style={{ fontWeight: entry.rank <= 3 || entry.isUser ? 700 : 500 }}>
                       {entry.rank <= 3 ? `#${entry.rank}` : entry.rank}
@@ -230,6 +250,15 @@ export const LeaderboardView: React.FC<LeaderboardViewProps> = ({ profile, allAc
           </table>
         </div>
       </div>
+
+      {selectedPlayer && (
+        <PlayerProfileModal
+          viewer={profile}
+          target={selectedPlayer.profile}
+          globalRank={selectedPlayer.rank}
+          onClose={() => setSelectedPlayer(null)}
+        />
+      )}
     </div>
   );
 };
