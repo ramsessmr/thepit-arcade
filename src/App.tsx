@@ -135,7 +135,7 @@ export const App: React.FC = () => {
   const [activeDuelInviteId, setActiveDuelInviteId] = useState<string | null>(null);
   const [incomingDuels, setIncomingDuels] = useState<CloudDuelInvite[]>([]);
   const seenDuelIdsRef = useRef<Set<string>>(new Set());
-  const [searchingGame, setSearchingGame] = useState<GameModule | null>(null);
+  const [searchingGame, setSearchingGame] = useState<GameModule | 'global' | null>(null);
   const [matchedOpponent, setMatchedOpponent] = useState<MatchmakingOpponent | null>(null);
   const [sessionKey, setSessionKey] = useState(0);
   const [rouletteMode, setRouletteMode] = useState<'instant' | 'preview' | null>(null);
@@ -630,8 +630,11 @@ export const App: React.FC = () => {
 
   const handleNextRandom = () => {
     sound.click();
-    const next = pickRandomGame(activeGame?.id);
-    startMatchmaking(next);
+    setMatchEnd(null);
+    setActiveGame(null);
+    setActivePvp(null);
+    setActiveDuel(null);
+    setSearchingGame('global');
   };
 
   const handleAcceptRematch = () => {
@@ -737,9 +740,16 @@ export const App: React.FC = () => {
 
       {searchingGame && (
         <MatchmakingModal
-          game={searchingGame}
+          game={searchingGame === 'global' ? null : searchingGame}
           profile={profile}
-          onMatched={(opponent, roomId) => launchGame(searchingGame, null, opponent, roomId)}
+          onMatched={(opponent, roomId) => {
+            setSearchingGame(null);
+            if (searchingGame === 'global') {
+              setPendingBanPhase({ roomId, opponent });
+            } else {
+              launchGame(searchingGame, null, opponent, roomId, false, 0);
+            }
+          }}
           onCancel={() => setSearchingGame(null)}
         />
       )}

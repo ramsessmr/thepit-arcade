@@ -11,7 +11,7 @@ import {
 import { sound } from '../core/sound';
 
 interface MatchmakingModalProps {
-  game: GameModule;
+  game?: GameModule | null;
   profile: PlayerProfile;
   onMatched: (opponent: MatchmakingOpponent, roomId: string) => void;
   onCancel: () => void;
@@ -49,7 +49,7 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
     };
 
     (async () => {
-      const joinRes = await joinMatchmakingQueue(game.id);
+      const joinRes = await joinMatchmakingQueue(game ? game.id : 'any');
       if (cancelled || settledRef.current) return;
 
       if (joinRes.ok && joinRes.matched && joinRes.opponent) {
@@ -83,7 +83,7 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
         void cancelMatchmakingQueue(queueIdRef.current);
       }
     };
-  }, [game.id]);
+  }, [game?.id]);
 
   const handleCancelClick = () => {
     sound.click();
@@ -126,8 +126,8 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
             marginBottom: 16,
           }}
         >
-          <span>{game.icon}</span>
-          <span>{game.title}</span>
+          <span>{game ? game.icon : '⚔️'}</span>
+          <span>{game ? game.title : 'Global 1v1 Pool'}</span>
           <span style={{ color: 'var(--ink-3)' }}>·</span>
           <span className="mono" style={{ color: 'var(--accent)' }}>
             {profile.elo} ELO
@@ -157,7 +157,7 @@ export const MatchmakingModal: React.FC<MatchmakingModalProps> = ({
               Searching for Real Player...
             </h3>
             <p style={{ margin: '0 0 18px', fontSize: '0.84rem', color: 'var(--ink-2)' }}>
-              Live 1v1 PvP Queue — no AI bots. Waiting for an online opponent near your ELO.
+              Live 1v1 PvP Queue — matching by ELO first, then 5s Blind Ban &amp; game wheel.
             </p>
 
             <div
