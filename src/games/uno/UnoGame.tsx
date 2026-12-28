@@ -46,27 +46,27 @@ const UNO_NEON: Record<
   { stroke: string; glow: string; bgTint: string; label: string }
 > = {
   red: {
-    stroke: '#FF4557',
-    glow: 'rgba(255, 69, 87, 0.45)',
-    bgTint: 'rgba(255, 69, 87, 0.14)',
+    stroke: '#FF3B5C',
+    glow: 'rgba(255, 59, 92, 0.5)',
+    bgTint: 'rgba(255, 59, 92, 0.14)',
     label: 'Red',
   },
   blue: {
-    stroke: '#3B82F6',
-    glow: 'rgba(59, 130, 246, 0.45)',
-    bgTint: 'rgba(59, 130, 246, 0.14)',
+    stroke: '#38A3FF',
+    glow: 'rgba(56, 163, 255, 0.5)',
+    bgTint: 'rgba(56, 163, 255, 0.14)',
     label: 'Blue',
   },
   green: {
-    stroke: '#22C55E',
-    glow: 'rgba(34, 197, 94, 0.45)',
-    bgTint: 'rgba(34, 197, 94, 0.14)',
+    stroke: '#22E568',
+    glow: 'rgba(34, 229, 104, 0.5)',
+    bgTint: 'rgba(34, 229, 104, 0.14)',
     label: 'Green',
   },
   yellow: {
-    stroke: '#FACC15',
-    glow: 'rgba(250, 204, 21, 0.45)',
-    bgTint: 'rgba(250, 204, 21, 0.14)',
+    stroke: '#FFE600',
+    glow: 'rgba(255, 230, 0, 0.52)',
+    bgTint: 'rgba(255, 230, 0, 0.14)',
     label: 'Yellow',
   },
 };
@@ -315,10 +315,10 @@ const UnoCenterGraphic: React.FC<{ card: UnoCard; stroke: string }> = ({
     return (
       <div className="uno-wild-wheel-wrap">
         <svg viewBox="0 0 64 64" className="uno-center-svg" aria-hidden="true">
-          <path d="M32 32 L32 8 A24 24 0 0 1 56 32 Z" fill="#FF4557" />
-          <path d="M32 32 L56 32 A24 24 0 0 1 32 56 Z" fill="#FACC15" />
-          <path d="M32 32 L32 56 A24 24 0 0 1 8 32 Z" fill="#22C55E" />
-          <path d="M32 32 L8 32 A24 24 0 0 1 32 8 Z" fill="#3B82F6" />
+          <path d="M32 32 L32 8 A24 24 0 0 1 56 32 Z" fill="#FF3B5C" />
+          <path d="M32 32 L56 32 A24 24 0 0 1 32 56 Z" fill="#FFE600" />
+          <path d="M32 32 L32 56 A24 24 0 0 1 8 32 Z" fill="#22E568" />
+          <path d="M32 32 L8 32 A24 24 0 0 1 32 8 Z" fill="#38A3FF" />
           <circle cx="32" cy="32" r="11" fill="#111319" />
           <text
             x="32"
@@ -682,7 +682,7 @@ const UnoGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
   const topCard = state.discardPile[state.discardPile.length - 1];
   const myHand = state.hands[mySeat];
   const oppHandCount = state.hands[oppSeat].length;
-  const canCallUno = myHand.length <= 2 && !state.unoSafe[mySeat];
+  const canCallUno = myHand.length === 1 && !state.unoSafe[mySeat];
   const canCatchOpponent = oppHandCount === 1 && !state.unoSafe[oppSeat];
   const activeColorMeta = UNO_NEON[state.activeColor];
 

@@ -2344,8 +2344,7 @@ body {
 }
 
 .uno-neon-card.is-dimmed {
-  opacity: 0.56;
-  filter: saturate(0.7);
+  opacity: 0.72;
   cursor: default;
 }
 
@@ -2381,7 +2380,7 @@ body {
   width: 13px;
   height: 13px;
   border-radius: 50%;
-  background: conic-gradient(#ff4557 0 90deg, #facc15 90deg 180deg, #22c55e 180deg 270deg, #3b82f6 270deg 360deg);
+  background: conic-gradient(#ff3b5c 0 90deg, #ffe600 90deg 180deg, #22e568 180deg 270deg, #38a3ff 270deg 360deg);
 }
 
 .uno-center-slot {
@@ -2689,6 +2688,17 @@ body {
 
   .uno-hand-fan {
     min-height: 138px;
-    padding: 20px 8px 10px;
+    padding: 20px 6px 10px;
+    row-gap: 10px;
+  }
+
+  .uno-opp-status {
+    align-items: center;
+    min-width: auto;
+  }
+
+  .uno-side-callout {
+    padding: 8px 14px;
+    font-size: 0.78rem;
   }
 }
