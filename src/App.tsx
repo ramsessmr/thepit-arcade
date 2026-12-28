@@ -58,6 +58,7 @@ import { PartyGameArena } from './components/PartyGameArena';
 import {
   declinePartyInvite,
   fetchIncomingPartyInvites,
+  fetchPartyLobby,
   joinPartyLobby,
   type PartyLobbyRow,
 } from './core/party';
@@ -70,6 +71,7 @@ const REMEMBER_KEY = 'thepit_remember_me';
 const SESSION_ALIVE_KEY = 'thepit_session_alive';
 const BUGS_KEY = 'thepit_bug_reports_v1';
 const FRIENDS_PREFIX = 'thepit_friends_';
+const ACTIVE_PARTY_PREFIX = 'thepit_active_party_v1:';
 
 const DAY_STREAK_PREFIX = 'thepit_daystreak_';
 
@@ -229,10 +231,52 @@ export const App: React.FC = () => {
     setDailyProgress(loadDailyProgress(profile.accountId));
   }, [profile?.accountId, profile?.soundEnabled, profile?.soundVolume, profile?.cosmetics.soundPack]);
 
-  // Auto-restore active match after page refresh or reopening browser (before 10m disconnect)
+  // Persist active Party Lobby / Party Match ID so page refresh jumps right back in
+  useEffect(() => {
+    if (!profile) return;
+    const currentId = activePartyMatch?.id || activePartyLobbyId;
+    try {
+      if (currentId) {
+        window.localStorage.setItem(`${ACTIVE_PARTY_PREFIX}${profile.accountId}`, currentId);
+      }
+    } catch {
+      // Ignore
+    }
+  }, [profile?.accountId, activePartyLobbyId, activePartyMatch?.id]);
+
+  // Auto-restore active match OR active 2-4P Party after page refresh
   useEffect(() => {
     if (!profile || restoredMatchRef.current === profile.accountId) return;
     restoredMatchRef.current = profile.accountId;
+
+    // Check active 2-4P Party first
+    let savedPartyId: string | null = null;
+    try {
+      savedPartyId = window.localStorage.getItem(`${ACTIVE_PARTY_PREFIX}${profile.accountId}`);
+    } catch {
+      savedPartyId = null;
+    }
+    if (savedPartyId) {
+      let partyCancelled = false;
+      void fetchPartyLobby(savedPartyId).then((lobby) => {
+        if (partyCancelled) return;
+        const amSeated = lobby?.players.some((p) => p.id === profile.accountId);
+        if (lobby && amSeated && lobby.status === 'playing') {
+          setActivePartyMatch(lobby);
+        } else if (lobby && amSeated && lobby.status === 'lobby') {
+          setActivePartyLobbyId(lobby.id);
+        } else {
+          try {
+            window.localStorage.removeItem(`${ACTIVE_PARTY_PREFIX}${profile.accountId}`);
+          } catch {
+            // Ignore
+          }
+        }
+      });
+      return () => {
+        partyCancelled = true;
+      };
+    }
 
     const saved = loadActiveMatchSession(profile.accountId);
     if (!saved) return;
@@ -475,6 +519,11 @@ export const App: React.FC = () => {
   const handleSignOut = async () => {
     if (profile) {
       clearActiveMatchSession(profile.accountId);
+      try {
+        window.localStorage.removeItem(`${ACTIVE_PARTY_PREFIX}${profile.accountId}`);
+      } catch {
+        // Ignore
+      }
       await setCloudOffline(profile.accountId);
     }
     await signOutCloud();
@@ -987,6 +1036,11 @@ export const App: React.FC = () => {
               if (xpReward > 0) {
                 updateProfile((p) => ({ ...p, xp: p.xp + xpReward }));
               }
+              try {
+                window.localStorage.removeItem(`${ACTIVE_PARTY_PREFIX}${profile.accountId}`);
+              } catch {
+                // Ignore
+              }
               setActivePartyMatch(null);
               setActivePartyLobbyId(null);
             }}
@@ -1095,7 +1149,14 @@ export const App: React.FC = () => {
             setActivePartyLobbyId(null);
             setActivePartyMatch(lobby);
           }}
-          onClose={() => setActivePartyLobbyId(null)}
+          onClose={() => {
+            try {
+              window.localStorage.removeItem(`${ACTIVE_PARTY_PREFIX}${profile.accountId}`);
+            } catch {
+              // Ignore
+            }
+            setActivePartyLobbyId(null);
+          }}
         />
       )}
 
