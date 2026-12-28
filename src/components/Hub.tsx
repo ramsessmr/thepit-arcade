@@ -17,6 +17,7 @@ import {
   Users,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
 import type { GameCategory, GameModule } from '../core/types';
 import {
@@ -108,6 +109,7 @@ export const Hub: React.FC<HubProps> = ({
   const [mmPhase, setMmPhase] = useState<'idle' | 'searching' | 'found'>('idle');
   const [mmIsDaily, setMmIsDaily] = useState(false);
   const [calendarOpen, setCalendarOpen] = useState(false);
+  const [inspectedGame, setInspectedGame] = useState<GameModule | null>(null);
   const [mmElapsed, setMmElapsed] = useState(0);
   const [mmOpponent, setMmOpponent] = useState<MatchmakingOpponent | null>(null);
   const [mmResolvedGame, setMmResolvedGame] = useState<GameModule | null>(null);
@@ -882,7 +884,7 @@ export const Hub: React.FC<HubProps> = ({
                       className="dock-tile"
                       onClick={() => {
                         sound.click();
-                        onLaunchGame(game);
+                        setInspectedGame(game);
                       }}
                     >
                       <div>
@@ -981,6 +983,145 @@ export const Hub: React.FC<HubProps> = ({
           onClose={() => setCalendarOpen(false)}
         />
       )}
+
+      {inspectedGame && (() => {
+        const gs = profile.gameStats[inspectedGame.id] || createEmptyGameStats();
+        const wr = gs.played > 0 ? Math.round((gs.wins / gs.played) * 100) : 0;
+        const recent = profile.history
+          .filter((h) => h.gameId === inspectedGame.id)
+          .slice(0, 5);
+        return (
+          <div className="modal-backdrop" role="dialog" aria-modal="true" aria-label={`${inspectedGame.title} Personal Stats`}>
+            <div className="modal-card" style={{ maxWidth: 480, textAlign: 'left', padding: 24 }}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 12, marginBottom: 14 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+                  <div className="game-mark" style={{ width: 44, height: 44, fontSize: '1.35rem' }}>
+                    {inspectedGame.icon}
+                  </div>
+                  <div>
+                    <h3 style={{ margin: 0, fontFamily: 'var(--font-display)', fontSize: '1.2rem' }}>
+                      {inspectedGame.title}
+                    </h3>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', marginTop: 2 }}>
+                      {inspectedGame.category} · {inspectedGame.subtitle} · {inspectedGame.estimatedTime}
+                    </div>
+                  </div>
+                </div>
+                <button type="button" className="icon-btn" onClick={() => setInspectedGame(null)} aria-label="Close">
+                  <X size={16} />
+                </button>
+              </div>
+
+              <p style={{ margin: '0 0 16px', fontSize: '0.86rem', color: 'var(--ink-2)', lineHeight: 1.5 }}>
+                {inspectedGame.description}
+              </p>
+
+              {/* Personal Stats Grid */}
+              <div
+                style={{
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(4, minmax(0, 1fr))',
+                  gap: 8,
+                  marginBottom: 16,
+                }}
+              >
+                {[
+                  { label: 'Played', value: String(gs.played) },
+                  { label: 'Record', value: `${gs.wins}W–${gs.losses}L` },
+                  { label: 'Win %', value: `${wr}%` },
+                  { label: 'Best Streak', value: String(gs.bestStreak) },
+                ].map((stat) => (
+                  <div
+                    key={stat.label}
+                    style={{
+                      padding: '10px 10px',
+                      borderRadius: 10,
+                      background: 'var(--surface-subtle)',
+                      border: '1px solid var(--border)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    <div style={{ fontSize: '0.68rem', color: 'var(--ink-3)', fontWeight: 600 }}>
+                      {stat.label}
+                    </div>
+                    <div className="mono" style={{ fontSize: '1rem', fontWeight: 800, marginTop: 3 }}>
+                      {stat.value}
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              {/* Recent Matches in This Game */}
+              <div style={{ marginBottom: 16 }}>
+                <div style={{ fontSize: '0.76rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
+                  Recent {inspectedGame.title} Matches
+                </div>
+                {recent.length === 0 ? (
+                  <div
+                    style={{
+                      padding: '14px 12px',
+                      borderRadius: 10,
+                      background: 'var(--surface-subtle)',
+                      border: '1px dashed var(--border-strong)',
+                      fontSize: '0.82rem',
+                      color: 'var(--ink-3)',
+                      textAlign: 'center',
+                    }}
+                  >
+                    No personal matches recorded yet. Use <strong>Find 1v1 Match</strong> or <strong>Daily Play</strong> to roll into the pool!
+                  </div>
+                ) : (
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    {recent.map((m) => (
+                      <div
+                        key={m.id}
+                        style={{
+                          display: 'flex',
+                          justifyContent: 'space-between',
+                          alignItems: 'center',
+                          padding: '8px 12px',
+                          borderRadius: 9,
+                          background: 'var(--surface-subtle)',
+                          border: '1px solid var(--border)',
+                          fontSize: '0.82rem',
+                        }}
+                      >
+                        <span>
+                          vs <strong>{m.opponentName}</strong>{' '}
+                          <span style={{ color: 'var(--ink-3)', fontSize: '0.76rem' }}>· {m.durationSec}s</span>
+                        </span>
+                        <span
+                          className="mono"
+                          style={{
+                            fontWeight: 700,
+                            color:
+                              m.outcome === 'win'
+                                ? 'var(--success)'
+                                : m.outcome === 'loss'
+                                ? 'var(--danger)'
+                                : 'var(--warning)',
+                          }}
+                        >
+                          {m.outcome.toUpperCase()} ({m.eloDelta >= 0 ? `+${m.eloDelta}` : m.eloDelta})
+                        </span>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <button
+                type="button"
+                className="btn btn-secondary"
+                style={{ width: '100%' }}
+                onClick={() => setInspectedGame(null)}
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        );
+      })()}
     </div>
   );
 };
