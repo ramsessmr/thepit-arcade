@@ -430,17 +430,22 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
     return () => window.clearTimeout(t);
   }, [pvp.isBot, ready, state?.round, state?.checkIndex, state?.submissions[0], state?.submissions[1], countdownSec, resolveBothSubmissions]);
 
-  // Auto-start next round after 2.6s when a round finishes
+  // Auto-start next round: Seat 0 fires at 2.2s; Seat 1 has a 3.6s fallback so it NEVER stalls!
   useEffect(() => {
     if (!ready || !state || state.roundActive || finishedRef.current) return;
     if (state.roundWins[0] >= TARGET_ROUNDS || state.roundWins[1] >= TARGET_ROUNDS) return;
-    if (mySeat !== 0) return;
 
+    const delayMs = mySeat === 0 ? 2200 : 3600;
     const t = window.setTimeout(() => {
       const latest = stateRef.current;
       if (finishedRef.current || !latest || latest.roundActive) return;
       const nextR = latest.round + 1;
       const nextDial = generateNextCheck(0, 1);
+      localSubmittedKeyRef.current = '';
+      resolvedKeyRef.current = '';
+      myLocalSubRef.current = null;
+      seat1SubRef.current = null;
+      setLocalSubState(null);
       sound.rollSelect();
       void commitState({
         round: nextR,
@@ -452,7 +457,7 @@ const ArmWrestleGame: React.FC<GameComponentProps> = ({ onFinish, pvp }) => {
         roundActive: true,
         banner: `Round ${nextR} · Get ready! First to ${TARGET_POINTS} pts wins the round.`,
       });
-    }, 2400);
+    }, delayMs);
     return () => window.clearTimeout(t);
   }, [ready, state?.roundActive, state?.round, state?.roundWins[0], state?.roundWins[1], mySeat, commitState]);
 
