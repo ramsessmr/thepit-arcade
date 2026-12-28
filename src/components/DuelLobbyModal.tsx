@@ -33,8 +33,7 @@ function resolveFinalGameIds(invite: CloudDuelInvite): string[] {
   const rGame = invite.receiverGameId || sGame;
 
   if (invite.mode === 'single') {
-    if (rGame === sGame) return [sGame];
-    return [seed % 2 === 0 ? sGame : rGame];
+    return [sGame];
   }
 
   if (invite.mode === 'draft') {
@@ -195,6 +194,21 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
     if (!invite || busy) return;
     sound.click();
     setBusy(true);
+    if (invite.mode === 'single' && !isSender) {
+      // Single Match: receiver accepts sender's game and launches immediately
+      const chosen = invite.senderGameId || GAMES[0].id;
+      await updateCloudDuelInvite(invite.id, {
+        senderReady: true,
+        receiverReady: true,
+        receiverGameId: chosen,
+        status: 'started',
+        finalGames: [chosen],
+      });
+      const latest = await fetchCloudDuelInviteById(invite.id);
+      if (latest) setInvite(latest);
+      setBusy(false);
+      return;
+    }
     const nextReady = !myReady;
     const patch = isSender
       ? { senderReady: nextReady }
@@ -245,7 +259,8 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
               </h3>
               {invite && (
                 <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)' }}>
-                  Mode: <strong style={{ color: 'var(--accent)' }}>{modeLabels[invite.mode]}</strong>
+                  Mode: <strong style={{ color: 'var(--accent)' }}>{modeLabels[invite.mode]}</strong> ·{' '}
+                  <span style={{ color: 'var(--success)' }}>Friendly Play (0 ELO)</span>
                 </div>
               )}
             </div>
@@ -481,7 +496,25 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
               </div>
             ) : (
               <>
-                {invite.mode !== 'blind' ? (
+                {invite.mode === 'single' && !isSender ? (
+                  <div
+                    style={{
+                      padding: 14,
+                      borderRadius: 12,
+                      background: 'var(--surface-subtle)',
+                      border: '1px solid var(--accent)',
+                      marginBottom: 16,
+                      fontSize: '0.88rem',
+                      color: 'var(--ink)',
+                    }}
+                  >
+                    <strong>{opponentInfo?.displayName || 'Sender'}</strong> picked{' '}
+                    <strong style={{ color: 'var(--accent)' }}>
+                      {gameById(invite.senderGameId)?.icon} {gameById(invite.senderGameId)?.title || 'Game'}
+                    </strong>{' '}
+                    — click below to accept and start immediately!
+                  </div>
+                ) : invite.mode !== 'blind' ? (
                   <div style={{ marginBottom: 16 }}>
                     <div style={{ fontSize: '0.78rem', color: 'var(--ink-3)', fontWeight: 600, marginBottom: 8 }}>
                       Choose Your Game ({invite.mode === 'bo3' ? 'Your Bo3 Arena' : invite.mode === 'draft' ? 'Your Draft Pick — Coin Flip decides' : 'Your Arena Pick'})
@@ -532,7 +565,11 @@ export const DuelLobbyModal: React.FC<DuelLobbyModalProps> = ({
                     onClick={() => void handleToggleReady()}
                   >
                     <Check size={16} />
-                    {myReady ? 'Ready ✓ (Waiting for Opponent)' : 'Ready / Start Duel'}
+                    {invite.mode === 'single' && !isSender
+                      ? 'Accept & Start Match'
+                      : myReady
+                      ? 'Ready ✓ (Waiting for Opponent)'
+                      : 'Ready / Start Duel'}
                   </button>
                   <button
                     type="button"

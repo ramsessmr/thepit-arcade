@@ -683,7 +683,18 @@ export const App: React.FC = () => {
 
   const handleAcceptIncomingDuel = async (invite: CloudDuelInvite) => {
     sound.rollSelect();
-    await updateCloudDuelInvite(invite.id, { status: 'lobby' });
+    if (invite.mode === 'single' && invite.senderGameId) {
+      // Single Match: sender already chose the game -> receiver's Accept starts immediately!
+      await updateCloudDuelInvite(invite.id, {
+        status: 'started',
+        senderReady: true,
+        receiverReady: true,
+        receiverGameId: invite.senderGameId,
+        finalGames: [invite.senderGameId],
+      });
+    } else {
+      await updateCloudDuelInvite(invite.id, { status: 'lobby' });
+    }
     setIncomingDuels((prev) => prev.filter((i) => i.id !== invite.id));
     setActiveDuelInviteId(invite.id);
   };
@@ -1126,7 +1137,7 @@ export const App: React.FC = () => {
               }}
             >
               <div style={{ fontSize: '0.72rem', color: 'var(--accent)', fontWeight: 800, letterSpacing: '0.06em', textTransform: 'uppercase' }}>
-                ⚔️ Incoming 1v1 Duel Challenge
+                ⚔️ Incoming Friendly 1v1 Duel (0 ELO)
               </div>
               <div style={{ fontWeight: 800, fontSize: '1rem', marginTop: 4 }}>
                 {inv.sender?.displayName || 'Friend'}{' '}
@@ -1135,8 +1146,20 @@ export const App: React.FC = () => {
                 </span>
               </div>
               <div style={{ fontSize: '0.82rem', color: 'var(--ink-2)', marginTop: 2, marginBottom: 12 }}>
-                Mode: <strong style={{ textTransform: 'uppercase' }}>{inv.mode}</strong> ·{' '}
-                <span className="mono">{inv.sender?.elo ?? 1000} ELO</span>
+                {inv.mode === 'single' && inv.senderGameId ? (
+                  <>
+                    Single Match:{' '}
+                    <strong style={{ color: 'var(--ink)' }}>
+                      {GAMES.find((g) => g.id === inv.senderGameId)?.icon}{' '}
+                      {GAMES.find((g) => g.id === inv.senderGameId)?.title || inv.senderGameId}
+                    </strong>
+                  </>
+                ) : (
+                  <>
+                    Mode: <strong style={{ textTransform: 'uppercase' }}>{inv.mode}</strong>
+                  </>
+                )}{' '}
+                · <span className="mono">{inv.sender?.elo ?? 1000} ELO</span>
               </div>
               <div style={{ display: 'flex', gap: 8 }}>
                 <button
@@ -1145,7 +1168,7 @@ export const App: React.FC = () => {
                   style={{ flex: 1 }}
                   onClick={() => void handleAcceptIncomingDuel(inv)}
                 >
-                  Accept &amp; Ready
+                  {inv.mode === 'single' ? 'Accept & Start' : 'Accept & Ready'}
                 </button>
                 <button
                   type="button"

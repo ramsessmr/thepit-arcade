@@ -942,7 +942,9 @@ export function applyMatchResult(
   const expectedScore = 1 / (1 + Math.pow(10, (oppElo - previousElo) / 400));
   const expectedWinPct = Math.round(expectedScore * 100);
   const eloDiff = oppElo - previousElo;
-  const matchupLabel = isBotMatch
+  const matchupLabel = isFriendDuel
+    ? 'Friendly Duel (Unranked · 0 ELO)'
+    : isBotMatch
     ? 'Pit Bot Match (Mitigated ELO · 55%)'
     : eloDiff >= 90
     ? `Underdog Matchup (+${eloDiff} ELO opponent)`
@@ -1000,6 +1002,11 @@ export function applyMatchResult(
   if (isDailyMatch) {
     eloDelta = 0;
     xpGain = outcome === 'win' ? 75 : outcome === 'draw' ? 45 : 35;
+  }
+
+  if (isFriendDuel) {
+    // Friend duels are strictly Friendly Play (no ELO gain or loss)
+    eloDelta = 0;
   }
 
   existingGameStats.played += 1;
