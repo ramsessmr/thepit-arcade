@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
-import { RotateCcw, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { Check, Lock, RotateCcw, ShoppingBag, Sparkles, X } from 'lucide-react';
+import { isDevAccount, type PlayerProfile } from '../core/ranking';
 import {
+  isShopCosmeticUnlocked,
   SHOP_COSMETICS,
   type ShopCategory,
   type ShopCosmeticItem,
@@ -10,6 +12,7 @@ import { VictoryEffectsOverlay } from './VictoryEffectsOverlay';
 import { sound } from '../core/sound';
 
 interface ShopModalProps {
+  profile: PlayerProfile;
   onClose: () => void;
 }
 
@@ -23,11 +26,12 @@ const CATEGORIES: Array<{ id: ShopCategory; label: string }> = [
   { id: 'victory', label: 'Victory FX' },
 ];
 
-export const ShopModal: React.FC<ShopModalProps> = ({ onClose }) => {
+export const ShopModal: React.FC<ShopModalProps> = ({ profile, onClose }) => {
   const [cat, setCat] = useState<ShopCategory>('all');
   const [selected, setSelected] = useState<ShopCosmeticItem>(SHOP_COSMETICS[0]);
   const [hoveredId, setHoveredId] = useState<string | null>(null);
   const [fxReplay, setFxReplay] = useState(0);
+  const devUser = isDevAccount(profile);
 
   const visible = cat === 'all' ? SHOP_COSMETICS : SHOP_COSMETICS.filter((i) => i.category === cat);
 
@@ -431,6 +435,7 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose }) => {
           {visible.map((item) => {
             const isSel = selected.id === item.id;
             const isHov = hoveredId === item.id;
+            const unlocked = isShopCosmeticUnlocked(devUser, profile.redeemedCodes, item);
             return (
               <button
                 key={item.id}
@@ -543,10 +548,11 @@ export const ShopModal: React.FC<ShopModalProps> = ({ onClose }) => {
                     fontWeight: 600,
                   }}
                 >
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: isSel ? 'var(--accent)' : 'var(--ink-2)' }}>
-                    <Sparkles size={11} /> {isSel ? 'Previewing' : 'Coming Soon'}
+                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 4, color: unlocked ? 'var(--success)' : 'var(--ink-3)' }}>
+                    {unlocked ? <Check size={11} /> : <Lock size={11} />}
+                    {unlocked ? 'Owned' : 'Locked'}
                   </span>
-                  <span>Cosmetic</span>
+                  <span>{isSel ? 'Previewing' : 'Preview'}</span>
                 </div>
               </button>
             );

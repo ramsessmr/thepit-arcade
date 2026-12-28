@@ -9,6 +9,7 @@ export type VictoryEffectId =
 
 export interface ShopCosmeticItem {
   id: string;
+  redeemCode: string;
   slot: 'chessSkin' | 'connect4Skin' | 'checkersSkin' | 'othelloSkin' | 'boardSkin' | 'victoryEffect';
   slotValue: string;
   category: Exclude<ShopCategory, 'all'>;
@@ -27,6 +28,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   // Chess Piece Skins
   {
     id: 'shop-chess-obsidian-brass',
+    redeemCode: 'PIT-SHOP-CHESS-BRASS',
     slot: 'chessSkin',
     slotValue: 'obsidian_brass',
     category: 'chess',
@@ -42,6 +44,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-chess-frosted-glass',
+    redeemCode: 'PIT-SHOP-CHESS-FROST',
     slot: 'chessSkin',
     slotValue: 'frosted_glass',
     category: 'chess',
@@ -57,6 +60,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-chess-neon-lime',
+    redeemCode: 'PIT-SHOP-CHESS-LIME',
     slot: 'chessSkin',
     slotValue: 'neon_lime',
     category: 'chess',
@@ -74,6 +78,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   // Connect 4 Disc Skins
   {
     id: 'shop-c4-ember-bullion',
+    redeemCode: 'PIT-SHOP-C4-EMBER',
     slot: 'connect4Skin',
     slotValue: 'ember_bullion',
     category: 'connect4',
@@ -88,6 +93,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-c4-glacier-aurora',
+    redeemCode: 'PIT-SHOP-C4-GLACIER',
     slot: 'connect4Skin',
     slotValue: 'glacier_aurora',
     category: 'connect4',
@@ -102,6 +108,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-c4-carbon-lime',
+    redeemCode: 'PIT-SHOP-C4-LIME',
     slot: 'connect4Skin',
     slotValue: 'carbon_lime',
     category: 'connect4',
@@ -118,6 +125,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   // Checkers Piece Skins
   {
     id: 'shop-checkers-mahogany-bone',
+    redeemCode: 'PIT-SHOP-CHK-MAHOGANY',
     slot: 'checkersSkin',
     slotValue: 'mahogany_bone',
     category: 'checkers',
@@ -133,6 +141,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-checkers-titanium-copper',
+    redeemCode: 'PIT-SHOP-CHK-TITANIUM',
     slot: 'checkersSkin',
     slotValue: 'titanium_copper',
     category: 'checkers',
@@ -148,6 +157,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-checkers-frost-slate',
+    redeemCode: 'PIT-SHOP-CHK-FROST',
     slot: 'checkersSkin',
     slotValue: 'frost_slate',
     category: 'checkers',
@@ -165,6 +175,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   // Othello Disc Skins
   {
     id: 'shop-othello-crimson-ivory',
+    redeemCode: 'PIT-SHOP-OTH-CRIMSON',
     slot: 'othelloSkin',
     slotValue: 'crimson_ivory',
     category: 'othello',
@@ -179,6 +190,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-othello-aurora-obsidian',
+    redeemCode: 'PIT-SHOP-OTH-AURORA',
     slot: 'othelloSkin',
     slotValue: 'aurora_obsidian',
     category: 'othello',
@@ -195,6 +207,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   // Table Skins
   {
     id: 'shop-table-winter-lodge',
+    redeemCode: 'PIT-SHOP-TBL-WINTER',
     slot: 'boardSkin',
     slotValue: 'brass',
     category: 'tables',
@@ -209,6 +222,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-table-midnight-velvet',
+    redeemCode: 'PIT-SHOP-TBL-VELVET',
     slot: 'boardSkin',
     slotValue: 'walnut',
     category: 'tables',
@@ -225,6 +239,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   // Victory Effects!
   {
     id: 'shop-victory-snow-burst',
+    redeemCode: 'PIT-FX-SNOW-BURST',
     slot: 'victoryEffect',
     slotValue: 'snow_burst',
     category: 'victory',
@@ -238,6 +253,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-victory-gold-confetti',
+    redeemCode: 'PIT-FX-GOLD-SHOWER',
     slot: 'victoryEffect',
     slotValue: 'gold_confetti',
     category: 'victory',
@@ -251,6 +267,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-victory-lime-sparks',
+    redeemCode: 'PIT-FX-LIME-SHOCK',
     slot: 'victoryEffect',
     slotValue: 'lime_sparks',
     category: 'victory',
@@ -264,6 +281,7 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
   },
   {
     id: 'shop-victory-crimson-flame',
+    redeemCode: 'PIT-FX-INFERNO-FLAME',
     slot: 'victoryEffect',
     slotValue: 'crimson_flame',
     category: 'victory',
@@ -276,3 +294,11 @@ export const SHOP_COSMETICS: ShopCosmeticItem[] = [
     pieceExampleLabel: '🔥 Crimson Flame FX',
   },
 ];
+
+export function isShopCosmeticUnlocked(
+  isDev: boolean,
+  redeemedCodes: string[],
+  item: ShopCosmeticItem
+): boolean {
+  return isDev || redeemedCodes.includes(item.redeemCode);
+}

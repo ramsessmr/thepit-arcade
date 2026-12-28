@@ -1,4 +1,5 @@
 import type { GameOutcome } from './types';
+import { SHOP_COSMETICS } from './cosmeticsCatalog';
 
 export type RankTierName = 'Bronze' | 'Silver' | 'Platinum' | 'Diamond' | 'Emerald' | 'TOP';
 
@@ -815,7 +816,26 @@ export function redeemCodeForProfile(
   }
   const found = REDEEM_CATALOG.find((r) => r.code === normalized);
   if (!found) {
-    return { ok: false, message: 'Invalid or expired redeem code.', profile };
+    const shopItem = SHOP_COSMETICS.find((s) => s.redeemCode === normalized);
+    if (!shopItem) {
+      return { ok: false, message: 'Invalid or expired redeem code.', profile };
+    }
+    if (profile.redeemedCodes.includes(shopItem.redeemCode)) {
+      return { ok: false, message: 'This code has already been redeemed on this account.', profile };
+    }
+    const nextProfile: PlayerProfile = {
+      ...profile,
+      redeemedCodes: [...profile.redeemedCodes, shopItem.redeemCode],
+      cosmetics: {
+        ...profile.cosmetics,
+        [shopItem.slot]: shopItem.slotValue,
+      },
+    };
+    return {
+      ok: true,
+      message: `Redeemed! Unlocked & equipped ${shopItem.name} (${shopItem.gameLabel}).`,
+      profile: nextProfile,
+    };
   }
   if (profile.redeemedCodes.includes(found.code)) {
     return { ok: false, message: 'This code has already been redeemed on this account.', profile };

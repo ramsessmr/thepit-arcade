@@ -21,7 +21,7 @@ import {
   type TileSetId,
   TITLE_OPTIONS,
 } from '../core/ranking';
-import { SHOP_COSMETICS, type VictoryEffectId } from '../core/cosmeticsCatalog';
+import { isShopCosmeticUnlocked, SHOP_COSMETICS, type VictoryEffectId } from '../core/cosmeticsCatalog';
 import { sound } from '../core/sound';
 
 interface ProfileViewProps {
@@ -594,10 +594,10 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
           </div>
         </div>
 
-        {/* Shop Piece Skins & Victory Effects (Equip Owned / Preview Locked) */}
+        {/* Shop Piece Skins & Victory Effects (Strictly Locked unless DEV or Redeemed) */}
         <div style={{ borderTop: '1px solid var(--border)', paddingTop: 18, display: 'flex', flexDirection: 'column', gap: 16 }}>
           <div style={{ fontSize: '0.8rem', color: 'var(--ink-2)', fontWeight: 700 }}>
-            Shop Piece Skins &amp; Victory Explosions {hasAllCosmetics ? '(All Unlocked)' : '(Purchase in Shop — Coming Soon)'}
+            Shop Piece Skins &amp; Victory Explosions {isDevAccount(profile) ? '(DEV — All Unlocked)' : '(Locked — Redeem Code or Shop Coming Soon)'}
           </div>
 
           <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(260px, 1fr))', gap: 16 }}>
@@ -628,7 +628,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       Classic (Default)
                     </button>
                     {items.map((item) => {
-                      const unlocked = hasAllCosmetics;
+                      const unlocked = isShopCosmeticUnlocked(
+                        isDevAccount(profile),
+                        profile.redeemedCodes,
+                        item
+                      );
                       const selected = currentVal === item.slotValue;
                       return (
                         <button
@@ -640,7 +644,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                             sound.move();
                             onUpdateCosmetics({ [group.slot]: item.slotValue });
                           }}
-                          title={unlocked ? item.description : 'Available in Shop (Coming Soon)'}
+                          title={unlocked ? item.description : 'Locked — redeem code in Settings or wait for Shop launch'}
                         >
                           {!unlocked && <Lock size={12} />} {item.icon} {item.name}
                         </button>
@@ -669,7 +673,11 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                 None (Default)
               </button>
               {SHOP_COSMETICS.filter((c) => c.category === 'victory').map((item) => {
-                const unlocked = hasAllCosmetics;
+                const unlocked = isShopCosmeticUnlocked(
+                  isDevAccount(profile),
+                  profile.redeemedCodes,
+                  item
+                );
                 const selected = profile.cosmetics.victoryEffect === item.slotValue;
                 return (
                   <button
@@ -681,7 +689,7 @@ export const ProfileView: React.FC<ProfileViewProps> = ({
                       sound.win();
                       onUpdateCosmetics({ victoryEffect: item.slotValue as VictoryEffectId });
                     }}
-                    title={unlocked ? item.description : 'Available in Shop (Coming Soon)'}
+                    title={unlocked ? item.description : 'Locked — redeem code in Settings or wait for Shop launch'}
                   >
                     {!unlocked && <Lock size={12} />} {item.icon} {item.name}
                   </button>

@@ -1034,7 +1034,7 @@ export const Hub: React.FC<HubProps> = ({
         />
       )}
 
-      {shopOpen && <ShopModal onClose={() => setShopOpen(false)} />}
+      {shopOpen && <ShopModal profile={profile} onClose={() => setShopOpen(false)} />}
 
       {inspectedGame && (() => {
         const gs = profile.gameStats[inspectedGame.id] || createEmptyGameStats();
